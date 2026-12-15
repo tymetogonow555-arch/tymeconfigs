@@ -1,0 +1,147 @@
+* {
+    border: none;
+    border-radius: 0;
+    font-family: "JetBrainsMono Nerd Font", "Noto Sans", sans-serif;
+    font-size: 12.5px;
+    font-weight: 700;
+    min-height: 0;
+}
+
+window#waybar {
+    background-color: rgba(11, 16, 26, 0.80);
+    border: 1.5px solid rgba(30, 144, 255, 0.55);
+    border-radius: 999px;
+    padding: 3px 6px;
+}
+
+#workspaces,
+#window,
+#clock,
+#custom-language,
+#pulseaudio,
+#network,
+#battery,
+#cpu,
+#memory,
+#tray,
+#custom-cava {
+    background-color: rgba(20, 27, 42, 0.88);
+    color: #e6edf3;
+    border: 1px solid rgba(88, 166, 255, 0.28);
+    border-radius: 999px;
+    padding: 4px 12px;
+    margin: 3px 2px;
+    transition: all 0.2s ease;
+}
+
+#workspaces {
+    padding: 3px 6px;
+    margin-left: 4px;
+}
+
+#workspaces button {
+    color: #7d8590;
+    padding: 0 7px;
+    border-radius: 999px;
+    transition: all 0.2s ease;
+}
+
+#workspaces button:hover {
+    color: #58a6ff;
+    background-color: rgba(30, 144, 255, 0.18);
+}
+
+#workspaces button.active {
+    color: #0b0f17;
+    background-color: #1e90ff;
+    padding: 0 13px;
+}
+
+#workspaces button.urgent {
+    color: #0b0f17;
+    background-color: #ff4757;
+}
+
+#window {
+    color: #e6edf3;
+}
+
+window#waybar.empty #window {
+    background: transparent;
+    border: none;
+    padding: 0;
+    margin: 0;
+}
+
+#clock {
+    background-color: #1e90ff;
+    color: #0b0f17;
+    border-color: #58a6ff;
+    font-weight: 800;
+}
+
+#custom-cava {
+    color: #58a6ff;
+    border-color: rgba(30, 144, 255, 0.45);
+    letter-spacing: 1.5px;
+    padding: 4px 13px;
+}
+
+#pulseaudio:hover,
+#network:hover,
+#custom-cava:hover {
+    background-color: rgba(30, 144, 255, 0.22);
+    border-color: #1e90ff;
+}
+
+#battery.charging {
+    color: #2ed573;
+    border-color: rgba(46, 213, 115, 0.55);
+}
+
+#battery.plugged {
+    color: #58a6ff;
+    border-color: rgba(88, 166, 255, 0.55);
+}
+
+#battery.full {
+    color: #58a6ff;
+    border-color: rgba(30, 144, 255, 0.55);
+}
+
+#battery.warning:not(.charging) {
+    color: #ffa502;
+    border-color: rgba(255, 165, 2, 0.65);
+}
+
+#battery.critical:not(.charging) {
+    color: #ff4757;
+    border-color: #ff4757;
+}
+
+#tray {
+    margin-right: 4px;
+}
+
+#pulseaudio.muted,
+#network.disconnected {
+    color: #ff6b81;
+    border-color: rgba(255, 71, 87, 0.65);
+}
+
+#custom-theme-toggle {
+    background-color: rgba(30, 144, 255, 0.16);
+    color: #1e90ff;
+    border: 1.5px solid #1e90ff;
+    border-radius: 999px;
+    padding: 2px 12px;
+    margin: 3px 3px;
+    font-size: 13px;
+    letter-spacing: 2px;
+    transition: all 0.2s ease;
+}
+
+#custom-theme-toggle:hover {
+    background-color: rgba(30, 144, 255, 0.30);
+    border-color: #58a6ff;
+}

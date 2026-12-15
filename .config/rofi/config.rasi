@@ -1,0 +1,80 @@
+configuration {
+    modi: "drun,run,window";
+    show-icons: true;
+    display-drun: "󰣇 ";
+    display-run: " ";
+    display-window: " ";
+    drun-display-format: "{name}";
+    font: "JetBrainsMono Nerd Font Bold 11.5";
+}
+
+@theme "/dev/null"
+
+* {
+    bg: rgba(11, 16, 26, 0.90);
+    bg-alt: rgba(20, 27, 42, 0.95);
+    fg: #e6edf3;
+    fg-muted: #7d8590;
+    accent: #1e90ff;
+    accent-soft: rgba(30, 144, 255, 0.22);
+    background-color: transparent;
+    text-color: @fg;
+}
+
+window {
+    width: 500px;
+    background-color: @bg;
+    border: 2px solid;
+    border-color: @accent;
+    border-radius: 20px;
+    padding: 18px;
+}
+
+inputbar {
+    background-color: @bg-alt;
+    border: 1.5px solid;
+    border-color: @accent;
+    border-radius: 999px;
+    padding: 9px 15px;
+    margin: 0 0 12px 0;
+    children: [prompt, entry];
+}
+
+prompt {
+    text-color: @accent;
+    padding: 0 8px 0 0;
+}
+
+entry {
+    placeholder: "Search apps or commands...";
+    placeholder-color: @fg-muted;
+}
+
+listview {
+    lines: 7;
+    spacing: 5px;
+    scrollbar: false;
+}
+
+element {
+    padding: 8px 14px;
+    border-radius: 999px;
+}
+
+element alternate.normal {
+    background-color: transparent;
+}
+
+element selected {
+    background-color: @accent;
+    text-color: #0b0f17;
+}
+
+element-text selected {
+    text-color: #0b0f17;
+}
+
+element-icon {
+    size: 22px;
+    padding: 0 10px 0 0;
+}

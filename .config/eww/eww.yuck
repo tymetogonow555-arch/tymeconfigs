@@ -1,0 +1,232 @@
+(defpoll music_info :interval "1s"
+                    :initial '{"player_id":"","badge":"󰎆 ANY PLAYER","players_count":0,"title":"Nothing Playing","artist":"Play any app or search a song","status":"","playing":false,"art":"","progress":0,"pos_s":0,"dur_s":0,"pos_str":"0:00","dur_str":"0:00"}'
+  "~/.config/eww/scripts/music.sh info")
+
+(deflisten drumcat_frame :initial "/tmp/tyme-drumcat/default/idle.svg"
+  "~/.config/eww/scripts/drumcat_daemon.py")
+
+(defpoll vol_val    :interval "1s" "pamixer --get-volume || echo 50")
+(defpoll vol_muted  :interval "1s" "pamixer --get-mute || echo false")
+(defpoll sfx_vol     :interval "1s" "tyme-sfx get-volume || echo 100")
+(defpoll sfx_muted   :interval "1s" "tyme-sfx is-muted || echo false")
+(defpoll sfx_profile :interval "2s"
+                     :initial '{"key":"creamy","name":"Creamy","index":0,"count":4,"next":"Clicky","prev":"Poppy","dots":" • • •","text":"Creamy   • • •","tooltip":"Action SFX: Creamy (1/4) • Left: Clicky • Right: Poppy • Middle: Menu"}'
+  "tyme-sfx profile status || true")
+(defpoll bri_val     :interval "1s" "brightnessctl -m | awk -F, '{gsub(/%/,\"\",$4); print $4}' || echo 70")
+
+(defvar music_search_open false)
+(defvar music_searching false)
+(defvar music_query "")
+(defvar music_results "[]")
+(defvar power_open false)
+
+(defwindow right_dashboard
+  :monitor 0
+  :geometry (geometry :x "10px"
+                      :y "10px"
+                      :width "430px"
+                      :height "10px"
+                      :anchor "top right")
+  :stacking "overlay"
+  :exclusive false
+  :focusable true
+  (eventbox :onhoverlost {music_search_open ? "" : "eww update power_open=false && eww close right_dashboard"}
+    (box :class "dash-root" :orientation "v" :space-evenly false :spacing 10
+
+      ;; Theme Switcher Strip
+      (box :class "card theme-card" :orientation "h" :space-evenly true :spacing 6
+        (button :class "theme-pill pill-blue"   :timeout "2s" :onclick "tyme-sfx ui_click; setsid -f /home/tyme/.local/bin/tyme-theme blue >/dev/null 2>&1"   "Blue")
+        (button :class "theme-pill pill-red"    :timeout "2s" :onclick "tyme-sfx ui_click; setsid -f /home/tyme/.local/bin/tyme-theme red >/dev/null 2>&1"    "Red")
+        (button :class "theme-pill pill-green"  :timeout "2s" :onclick "tyme-sfx ui_click; setsid -f /home/tyme/.local/bin/tyme-theme green >/dev/null 2>&1"  "Green")
+        (button :class "theme-pill pill-purple" :timeout "2s" :onclick "tyme-sfx ui_click; setsid -f /home/tyme/.local/bin/tyme-theme purple >/dev/null 2>&1" "Purple")
+        (button :class "theme-pill pill-wall"   :timeout "2s" :onclick "tyme-sfx ui_click; setsid -f /home/tyme/.local/bin/tyme-theme wall >/dev/null 2>&1"   "Auto"))
+
+      ;; Universal Music Player + Drum Cat + Slide-out Search
+      (box :class "card ytm-card" :orientation "v" :space-evenly false :spacing 10
+        ;; Header: active app badge (click to cycle players) + search toggle + open app
+        (box :orientation "h" :space-evenly false :spacing 6
+          (button :class "player-badge-btn"
+                  :tooltip "Click to switch music app (${music_info.players_count} active)"
+                  :onclick "tyme-sfx ui_click; ~/.config/eww/scripts/music.sh cycle"
+            (label :class "ytm-tag" :text {music_info.badge}))
+          (box :hexpand true)
+          (button :class {music_search_open ? "mini-icon-btn mini-active" : "mini-icon-btn"}
+                  :tooltip "Search songs across apps"
+                  :onclick "tyme-sfx ui_click; eww update music_search_open=${!music_search_open}"
+            "")
+          (button :class "mini-icon-btn"
+                  :tooltip "Open/Focus Music App"
+                  :onclick "tyme-sfx ui_click; ~/.config/eww/scripts/music.sh open"
+            "󰖟"))
+
+        ;; Stage: Album Art + Track Info + Themed Drum Cat
+        (box :orientation "h" :space-evenly false :spacing 10
+          (box :class "album-art"
+               :style {music_info.art != "" ? "background-image: url('${music_info.art}');" : ""}
+            (label :class "album-fallback"
+                   :visible {music_info.art == ""}
+                   :text "󰎈"))
+          (box :orientation "v" :valign "center" :hexpand true :space-evenly false :spacing 3
+            (label :class "ytm-title" :text {music_info.title} :limit-width 18 :halign "start")
+            (label :class "ytm-artist" :text {music_info.artist} :limit-width 21 :halign "start")
+            (label :class "ytm-time" :text "${music_info.pos_str} / ${music_info.dur_str}" :halign "start"))
+          (box :class {music_info.playing ? "drumcat-box drumcat-live" : "drumcat-box"}
+               :valign "center" :halign "end"
+            (image :path drumcat_frame :image-width 86 :image-height 72)))
+
+        ;; Track Timestamp Slider
+        (scale :class "music-seek"
+               :min 0
+               :max {music_info.dur_s > 0 ? music_info.dur_s + 1 : 101}
+               :value {music_info.pos_s}
+               :active {music_info.dur_s > 0}
+               :onchange "~/.config/eww/scripts/music.sh set-pos {}")
+
+        ;; Transport Controls
+        (box :class "ytm-controls" :orientation "h" :space-evenly true :spacing 6
+          (button :class "ctrl-btn" :tooltip "Previous track" :onclick "tyme-sfx ui_click; ~/.config/eww/scripts/music.sh prev" "")
+          (button :class "ctrl-btn seek-btn" :tooltip "Back 5s" :onclick "tyme-sfx ui_click; ~/.config/eww/scripts/music.sh seek -5" "-5s")
+          (button :class "ctrl-btn play-btn" :tooltip "Play / Pause" :onclick "tyme-sfx ui_click; ~/.config/eww/scripts/music.sh toggle" {music_info.status})
+          (button :class "ctrl-btn seek-btn" :tooltip "Skip 5s" :onclick "tyme-sfx ui_click; ~/.config/eww/scripts/music.sh seek 5" "+5s")
+          (button :class "ctrl-btn" :tooltip "Next track" :onclick "tyme-sfx ui_click; ~/.config/eww/scripts/music.sh next" "")
+          (button :class "ctrl-btn" :tooltip "Cycle active player" :onclick "tyme-sfx ui_click; ~/.config/eww/scripts/music.sh cycle" ""))
+
+        ;; Slide-out Search Drawer
+        (revealer :transition "slidedown" :reveal music_search_open :duration "220ms"
+          (box :class "search-drawer" :orientation "v" :space-evenly false :spacing 8
+            (box :orientation "h" :space-evenly false :spacing 6
+              (input :class "search-input"
+                     :hexpand true
+                     :value music_query
+                     :onchange "eww update music_query='{}'"
+                     :onaccept "tyme-sfx ui_click; eww update music_searching=true && setsid -f ~/.config/eww/scripts/music.sh search '{}' >/dev/null 2>&1")
+              (button :class "search-go-btn"
+                      :onclick "tyme-sfx ui_click; eww update music_searching=true && setsid -f ~/.config/eww/scripts/music.sh search \"$(eww get music_query)\" >/dev/null 2>&1"
+                {music_searching ? "…" : ""})
+              (button :class "search-close-btn"
+                      :onclick "tyme-sfx ui_click; eww update music_search_open=false"
+                ""))
+
+            ;; Quick App Search Launchers
+            (box :orientation "h" :space-evenly true :spacing 6
+              (button :class "src-pill" :onclick "tyme-sfx ui_click; ~/.config/eww/scripts/music.sh open-in ytm \"$(eww get music_query)\"" "󰗃 YT Music")
+              (button :class "src-pill" :onclick "tyme-sfx ui_click; ~/.config/eww/scripts/music.sh open-in spotify \"$(eww get music_query)\"" " Spotify")
+              (button :class "src-pill" :onclick "tyme-sfx ui_click; ~/.config/eww/scripts/music.sh open-in soundcloud \"$(eww get music_query)\"" "󰓀 SoundCloud"))
+
+            ;; Live Search Results
+            (box :orientation "v" :space-evenly false :spacing 4
+                 :visible {arraylength(music_results) > 0}
+              (for item in music_results
+                (button :class "search-item-btn"
+                        :onclick "tyme-sfx ui_click; eww update music_search_open=false; setsid -f ~/.config/eww/scripts/music.sh play-url '${item.source}' '${item.target}' >/dev/null 2>&1"
+                  (box :orientation "h" :space-evenly false :spacing 8
+                    (label :class "search-item-icon" :text {item.source == "local" ? "󰝚" : "󰗃"})
+                    (box :orientation "v" :hexpand true :space-evenly false
+                      (label :class "search-item-title" :text {item.title} :limit-width 28 :halign "start")
+                      (label :class "search-item-sub" :text "${item.artist} ${item.duration != '' ? '• ' + item.duration : ''}" :limit-width 32 :halign "start")))))))))
+
+      ;; Sliders (Volume, Sound Effects, Action Sound & Brightness)
+      (box :class "card sliders-card" :orientation "v" :spacing 10
+        (box :orientation "h" :space-evenly false :spacing 10
+          (button :tooltip "Toggle desktop volume"
+                  :onclick "pamixer -t; eww update vol_muted=$(pamixer --get-mute)"
+            (label :class "slider-icon" :text {vol_muted == "true" ? "󰖁" : ""}))
+          (scale :class "dodger-scale" :hexpand true :min 0 :max 101 :value vol_val
+                 :onchange "pamixer --set-volume {}; eww update vol_val=$(pamixer --get-volume)")
+          (label :class "slider-num" :text "${vol_val}%"))
+        (box :orientation "h" :space-evenly false :spacing 10
+          (button :tooltip "Toggle sound effects"
+                  :onclick "tyme-sfx toggle >/dev/null; eww update sfx_muted=$(tyme-sfx is-muted)"
+            (label :class "slider-icon" :text {sfx_muted == "true" || sfx_vol == "0" ? "󰂛" : "󰂚"}))
+          (scale :class "dodger-scale" :hexpand true :min 0 :max 101 :value sfx_vol
+                 :onchange "eww update sfx_vol=$(tyme-sfx set-volume {})")
+          (label :class "slider-num" :text "${sfx_vol}%"))
+        (box :class "sfx-profile-row" :orientation "h" :space-evenly false :spacing 10
+          (label :class "slider-icon" :text "󰌌")
+          (label :class "sfx-profile-label" :text "Action SFX" :hexpand true :halign "start")
+          (button :class "sfx-profile-pill"
+                  :timeout "2s"
+                  :tooltip {sfx_profile.tooltip}
+                  :onclick "eww update sfx_profile=\"$(tyme-sfx profile next --json)\""
+                  :onrightclick "eww update sfx_profile=\"$(tyme-sfx profile prev --json)\""
+                  :onmiddleclick "setsid -f tyme-sfx profile menu >/dev/null 2>&1"
+            (box :orientation "h" :space-evenly false :spacing 8
+              (label :class "sfx-profile-name" :text {sfx_profile.name})
+              (box :class "sfx-dots" :orientation "h" :space-evenly false :spacing 4
+                (label :class {sfx_profile.key == "creamy" ? "sfx-dot sfx-dot-active" : "sfx-dot"} :text {sfx_profile.key == "creamy" ? "" : "•"})
+                (label :class {sfx_profile.key == "clicky" ? "sfx-dot sfx-dot-active" : "sfx-dot"} :text {sfx_profile.key == "clicky" ? "" : "•"})
+                (label :class {sfx_profile.key == "thocky" ? "sfx-dot sfx-dot-active" : "sfx-dot"} :text {sfx_profile.key == "thocky" ? "" : "•"})
+                (label :class {sfx_profile.key == "poppy" ? "sfx-dot sfx-dot-active" : "sfx-dot"} :text {sfx_profile.key == "poppy" ? "" : "•"})))))
+        (box :orientation "h" :space-evenly false :spacing 10
+          (label :class "slider-icon" :text "󰃠")
+          (scale :class "dodger-scale" :hexpand true :min 5 :max 101 :value bri_val
+                 :onchange "brightnessctl set {}%")
+          (label :class "slider-num" :text "${bri_val}%")))
+
+      ;; Live System Gauges (CPU, RAM, Battery)
+      (box :class "card gauges-card" :orientation "h" :space-evenly true :spacing 8
+        (box :class "gauge-box" :orientation "v" :spacing 4
+          (circular-progress :class "circ-gauge" :value {round(EWW_CPU.avg, 0)} :thickness 6 :start-at 75
+            (label :text ""))
+          (label :class "gauge-lbl" :text "CPU ${round(EWW_CPU.avg, 0)}%"))
+        (box :class "gauge-box" :orientation "v" :spacing 4
+          (circular-progress :class "circ-gauge" :value {round(EWW_RAM.used_mem_perc, 0)} :thickness 6 :start-at 75
+            (label :text ""))
+          (label :class "gauge-lbl" :text "RAM ${round(EWW_RAM.used_mem_perc, 0)}%"))
+        (box :class "gauge-box" :orientation "v" :spacing 4
+          (circular-progress :class "circ-gauge" :value {EWW_BATTERY["BAT1"].capacity ?: 100} :thickness 6 :start-at 75
+            (label :text ""))
+          (label :class "gauge-lbl" :text "BAT ${EWW_BATTERY["BAT1"].capacity ?: 100}%")))
+
+      ;; Bottom Quick Action Tiles Grid (4x2) + Slide-out Power Drawer
+      (box :class "card tiles-card" :orientation "v" :space-evenly false :spacing 8
+        (box :orientation "h" :space-evenly true :spacing 8
+          (button :class {vol_muted == "true" ? "tile-btn tile-active" : "tile-btn"}
+                  :onclick "tyme-sfx ui_click; pamixer -t"
+            (box :orientation "v" :valign "center" :spacing 4
+              (label :class "tile-icon" :text {vol_muted == "true" ? "󰖁" : ""})
+              (label :class "tile-lbl" :text {vol_muted == "true" ? "Muted" : "Mute"})))
+          (button :class "tile-btn"
+                  :onclick "tyme-sfx ui_click; eww close right_dashboard && ~/.config/hypr/scripts/satty-shot.sh"
+            (box :orientation "v" :valign "center" :spacing 4
+              (label :class "tile-icon" :text "󰄀")
+              (label :class "tile-lbl" :text "Shot")))
+          (button :class "tile-btn"
+                  :onclick "tyme-sfx ui_click; eww close right_dashboard && ~/.config/hypr/scripts/cliphist-menu.sh"
+            (box :orientation "v" :valign "center" :spacing 4
+              (label :class "tile-icon" :text "󰅌")
+              (label :class "tile-lbl" :text "Clip")))
+          (button :class "tile-btn"
+                  :onclick "tyme-sfx ui_click; eww close right_dashboard && ~/.config/waybar/scripts/wifi-menu.sh"
+            (box :orientation "v" :valign "center" :spacing 4
+              (label :class "tile-icon" :text "󰖩")
+              (label :class "tile-lbl" :text "Wi-Fi"))))
+
+        (box :orientation "h" :space-evenly true :spacing 8
+          (button :class "tile-btn"
+                  :onclick "tyme-sfx ui_click; eww close right_dashboard && tyme-wall"
+            (box :orientation "v" :valign "center" :spacing 4
+              (label :class "tile-icon" :text "󰸉")
+              (label :class "tile-lbl" :text "Wall")))
+          (button :class "tile-btn"
+                  :onclick "tyme-sfx ui_click; eww close right_dashboard && (command -v discord || command -v vesktop || command -v webcord) | head -n1 | xargs -r sh -c '$0 &' &"
+            (box :orientation "v" :valign "center" :spacing 4
+              (label :class "tile-icon" :text "")
+              (label :class "tile-lbl" :text "Chat")))
+          (button :class "tile-btn"
+                  :onclick "tyme-sfx ui_click; eww close right_dashboard && hyprlock"
+            (box :orientation "v" :valign "center" :spacing 4
+              (label :class "tile-icon" :text "")
+              (label :class "tile-lbl" :text "Lock")))
+          (button :class {power_open ? "tile-btn danger-btn tile-active" : "tile-btn danger-btn"}
+                  :onclick "tyme-sfx ui_click; eww update power_open=${!power_open}"
+            (box :orientation "v" :valign "center" :spacing 4
+              (label :class "tile-icon" :text "")
+              (label :class "tile-lbl" :text "Power"))))
+
+        (revealer :transition "slidedown" :reveal power_open :duration "180ms"
+          (box :class "power-drawer" :orientation "h" :space-evenly true :spacing 6
+            (button :class "power-pill" :onclick "tyme-sfx ui_click; eww update power_open=false && eww close right_dashboard && hyprlock" " Lock")
+            (button :class "power-pill" :onclick "tyme-sfx ui_click; eww update power_open=false && eww close right_dashboard && systemctl suspend" "󰒲 Sleep")
+            (button :class "power-pill" :onclick "tyme-sfx ui_click; systemctl reboot" " Reboot")
+            (button :class "power-pill danger-btn" :onclick "tyme-sfx ui_click; systemctl poweroff" " Off")))))))

@@ -1,0 +1,115 @@
+#!/usr/bin/env bash
+# Run cmatrix, tty-clock, or btop and live-reload on SIGUSR1 from tyme-theme.
+set -u
+
+if [[ $# -lt 1 ]]; then
+    echo "Usage: tyme-live-run <cmatrix|tty-clock|btop> [args...]" >&2
+    exit 1
+fi
+
+tool="$1"
+shift
+
+has_color_flag() {
+    local arg
+    for arg in "$@"; do
+        case "$arg" in
+            -C|-C*) return 0 ;;
+        esac
+    done
+    return 1
+}
+
+reload=0
+reloaded=0
+child=""
+applied_idx=""
+applied_bright=""
+pid_dir="${XDG_RUNTIME_DIR:-/tmp}/tyme-live-run"
+pid_file="$pid_dir/$$"
+mkdir -p "$pid_dir"
+printf '%s\n' "$$" > "$pid_file"
+
+restore_ansi_colors() {
+    if [[ -n "$applied_idx" && -w /dev/tty ]]; then
+        printf '\e]104;%s\a\e]104;%s\a' "$applied_idx" "$applied_bright" > /dev/tty 2>/dev/null || true
+    fi
+    applied_idx=""
+    applied_bright=""
+}
+
+apply_theme_ansi_colors() {
+    local idx="${TYME_TTYCLOCK:-4}"
+    local primary="${TYME_PRIMARY:-}"
+    local secondary="${TYME_SECONDARY:-$primary}"
+    [[ -w /dev/tty && "$idx" =~ ^[0-7]$ && "$primary" =~ ^#[0-9a-fA-F]{6}$ ]] || return 0
+    if [[ -n "$applied_idx" && "$applied_idx" != "$idx" ]]; then
+        restore_ansi_colors
+    fi
+    local bright=$((idx + 8))
+    printf '\e]4;%s;%s\a\e]4;%s;%s\a' "$idx" "$primary" "$bright" "$secondary" > /dev/tty 2>/dev/null || true
+    applied_idx="$idx"
+    applied_bright="$bright"
+}
+
+cleanup() {
+    restore_ansi_colors
+    rm -f "$pid_file"
+}
+
+on_usr1() {
+    reload=1
+    [[ -n "$child" ]] && kill -TERM "$child" 2>/dev/null
+}
+
+trap cleanup EXIT
+trap on_usr1 USR1
+
+while true; do
+    reload=0
+    if [[ "$reloaded" -eq 1 ]]; then
+        # Let kitty finish reloading current-theme.conf on SIGUSR1 before setting OSC 4.
+        sleep 0.08
+        reloaded=0
+    fi
+    [[ -f "$HOME/.local/share/tyme-theme.env" ]] && source "$HOME/.local/share/tyme-theme.env"
+
+    case "$tool" in
+        cmatrix)
+            if has_color_flag "$@"; then
+                restore_ansi_colors
+                /usr/bin/cmatrix "$@" <&0 &
+            else
+                apply_theme_ansi_colors
+                /usr/bin/cmatrix -C "${TYME_CMATRIX:-blue}" "$@" <&0 &
+            fi
+            ;;
+        tty-clock)
+            if has_color_flag "$@"; then
+                restore_ansi_colors
+                /usr/bin/tty-clock -c "$@" <&0 &
+            else
+                apply_theme_ansi_colors
+                /usr/bin/tty-clock -c -C "${TYME_TTYCLOCK:-4}" "$@" <&0 &
+            fi
+            ;;
+        btop)
+            /usr/bin/btop "$@" <&0 &
+            ;;
+        *)
+            echo "Unknown tool: $tool" >&2
+            exit 1
+            ;;
+    esac
+
+    child=$!
+    wait "$child"
+    rc=$?
+    if [[ "$reload" -eq 1 ]]; then
+        wait "$child" 2>/dev/null || true
+        child=""
+        reloaded=1
+        continue
+    fi
+    exit "$rc"
+done

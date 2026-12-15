@@ -1,0 +1,11 @@
+[Hotkey]
+EnumerateWithTriggerKeys=True
+EnumerateSkipFirst=False
+
+[Hotkey/TriggerKeys]
+0=Control+space
+
+[Behavior]
+ShareInputState=All
+ShowInputMethodInformation=True
+CompactInputMethodInformation=True

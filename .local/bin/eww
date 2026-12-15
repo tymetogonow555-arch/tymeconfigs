@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+set -u
+
+REAL_EWW="/usr/bin/eww"
+LOCK_FILE="${XDG_RUNTIME_DIR:-/tmp}/tyme-eww-daemon.lock"
+USER_NAME="${USER:-$(id -un)}"
+
+subcmd=""
+has_restart=0
+has_fg=0
+skip_next=0
+
+for arg in "$@"; do
+  if [ "$skip_next" -eq 1 ]; then
+    skip_next=0
+    continue
+  fi
+  case "$arg" in
+    --restart)
+      has_restart=1
+      ;;
+    --no-daemonize|--logs)
+      has_fg=1
+      ;;
+    -c|--config)
+      skip_next=1
+      ;;
+    --config=*)
+      ;;
+    -*)
+      ;;
+    *)
+      if [ -z "$subcmd" ]; then
+        subcmd="$arg"
+      fi
+      ;;
+  esac
+done
+
+# Fast path for RPC/query commands that cannot spawn a daemon
+if [ "$has_restart" -eq 0 ]; then
+  case "$subcmd" in
+    daemon|open|open-many)
+      ;;
+    *)
+      exec "$REAL_EWW" "$@"
+      ;;
+  esac
+fi
+
+eww_server_pids() {
+  local pid exe ppid cmd
+  for pid in $(pgrep -u "$USER_NAME" -x eww 2>/dev/null); do
+    [ "$pid" = "$$" ] && continue
+    exe=$(readlink -f "/proc/$pid/exe" 2>/dev/null) || continue
+    [ "$exe" = "$REAL_EWW" ] || continue
+    ppid=$(sed 's/.*) //' "/proc/$pid/stat" 2>/dev/null | awk '{print $2}') || continue
+    cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null) || continue
+    if [ "$ppid" = "1" ] || [[ " $cmd " == *" daemon "* ]] || [[ " $cmd " == *" --no-daemonize "* ]]; then
+      printf '%s\n' "$pid"
+    fi
+  done
+}
+
+proc_hypr_sig() {
+  tr '\0' '\n' < "/proc/$1/environ" 2>/dev/null | sed -n 's/^HYPRLAND_INSTANCE_SIGNATURE=//p' | head -n1
+}
+
+kill_eww_servers() {
+  local pids pid
+  pids=$(eww_server_pids)
+  [ -z "$pids" ] && return 0
+  for pid in $pids; do
+    kill "$pid" 2>/dev/null || true
+  done
+  for _ in {1..20}; do
+    pids=$(eww_server_pids)
+    [ -z "$pids" ] && return 0
+    sleep 0.05
+  done
+  for pid in $pids; do
+    kill -9 "$pid" 2>/dev/null || true
+  done
+  sleep 0.05
+}
+
+wait_for_ping() {
+  for _ in {1..30}; do
+    "$REAL_EWW" ping >/dev/null 2>&1 && return 0
+    sleep 0.1
+  done
+  return 1
+}
+
+exec 9>"$LOCK_FILE"
+flock 9
+
+pids=$(eww_server_pids)
+count=0
+mismatch=0
+cur_sig="${HYPRLAND_INSTANCE_SIGNATURE:-}"
+for pid in $pids; do
+  count=$((count + 1))
+  if [ -n "$cur_sig" ]; then
+    psig=$(proc_hypr_sig "$pid")
+    if [ "$psig" != "$cur_sig" ]; then
+      mismatch=1
+    fi
+  fi
+done
+
+if [ "$has_restart" -eq 1 ]; then
+  kill_eww_servers
+  if [ "$has_fg" -eq 1 ]; then
+    exec "$REAL_EWW" "$@" 9>&-
+  fi
+  "$REAL_EWW" "$@" 9>&-
+  rc=$?
+  wait_for_ping || true
+  exit "$rc"
+fi
+
+if [ "$subcmd" = "daemon" ]; then
+  if [ "$count" -eq 1 ] && [ "$mismatch" -eq 0 ] && "$REAL_EWW" ping >/dev/null 2>&1; then
+    printf 'Eww server already running.\n'
+    exit 0
+  fi
+  kill_eww_servers
+  if [ "$has_fg" -eq 1 ]; then
+    exec "$REAL_EWW" "$@" 9>&-
+  fi
+  "$REAL_EWW" "$@" 9>&-
+  rc=$?
+  wait_for_ping || true
+  exit "$rc"
+fi
+
+# open / open-many: ensure exactly one healthy daemon exists for this session first
+if [ "$count" -ne 1 ] || [ "$mismatch" -eq 1 ] || ! "$REAL_EWW" ping >/dev/null 2>&1; then
+  if [ "$count" -gt 0 ]; then
+    kill_eww_servers
+  fi
+  "$REAL_EWW" daemon 9>&- >/dev/null 2>&1 &
+  wait_for_ping || true
+fi
+
+exec "$REAL_EWW" "$@" 9>&-

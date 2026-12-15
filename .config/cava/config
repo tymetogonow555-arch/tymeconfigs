@@ -1,0 +1,12 @@
+[general]
+framerate = 60
+bars = 0
+live-config = 1
+
+[color]
+gradient = 1
+gradient_count = 4
+gradient_color_1 = '#0b3b75'
+gradient_color_2 = '#1e90ff'
+gradient_color_3 = '#00b4ff'
+gradient_color_4 = '#5ce1ff'

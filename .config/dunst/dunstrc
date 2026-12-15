@@ -1,0 +1,27 @@
+[global]
+    font = JetBrainsMono Nerd Font 11
+    width = 320
+    offset = 12x12
+    corner_radius = 16
+    frame_width = 2
+    frame_color = "#1e90ff"
+    separator_color = frame
+    background = "#0b0f17"
+    foreground = "#e6edf3"
+    timeout = 5
+
+[urgency_low]
+    background = "#0b0f17"
+    foreground = "#7d8590"
+    frame_color = "#58a6ff"
+
+[urgency_normal]
+    background = "#0b0f17"
+    foreground = "#e6edf3"
+    frame_color = "#1e90ff"
+
+[urgency_critical]
+    background = "#0b0f17"
+    foreground = "#ff4757"
+    frame_color = "#ff4757"
+    timeout = 0

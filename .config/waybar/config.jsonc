@@ -1,0 +1,125 @@
+{
+    "layer": "top",
+    "position": "top",
+    "reload_style_on_change": true,
+    "margin-top": 8,
+    "margin-left": 12,
+    "margin-right": 12,
+    "spacing": 6,
+    "modules-left": [
+        "hyprland/workspaces",
+        "hyprland/window"
+    ],
+    "modules-center": [
+        "clock",
+        "custom/cava"
+    ],
+    "modules-right": [
+        "custom/language",
+        "pulseaudio",
+        "network",
+        "battery",
+        "cpu",
+        "memory",
+        "custom/theme-toggle",
+        "tray"
+    ],
+    "hyprland/workspaces": {
+        "format": "{icon}",
+        "on-click": "activate",
+        "format-icons": {
+            "active": "",
+            "default": "",
+            "urgent": ""
+        },
+        "persistent-workspaces": {
+            "*": 5
+        }
+    },
+    "hyprland/window": {
+        "format": "{class}",
+        "icon": true,
+        "icon-size": 15,
+        "max-length": 28,
+        "separate-outputs": true
+    },
+    "clock": {
+        "format": "  {:%H:%M  •  %a %d %b}",
+        "tooltip-format": "<tt><small>{calendar}</small></tt>"
+    },
+    "custom/language": {
+        "exec": "~/.config/waybar/scripts/language.sh",
+        "on-click": "~/.config/waybar/scripts/language.sh next"
+    },
+    "pulseaudio": {
+        "format": "{icon}  {volume}%",
+        "format-muted": "  Muted",
+        "format-icons": {
+            "headphone": "",
+            "hands-free": "",
+            "headset": "",
+            "default": [
+                "",
+                "",
+                ""
+            ]
+        },
+        "scroll-step": 5,
+        "on-click": "pavucontrol",
+        "on-click-right": "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+    },
+    "network": {
+        "format-wifi": "  {essid} ({signalStrength}%)",
+        "format-ethernet": "  Wired",
+        "format-disconnected": "⚠  Offline",
+        "tooltip-format": "{ifname}: {ipaddr}/{cidr}\nClick to manage Wi-Fi",
+        "on-click": "~/.config/waybar/scripts/wifi-menu.sh"
+    },
+    "battery": {
+        "bat": "BAT1",
+        "interval": 10,
+        "states": {
+            "warning": 30,
+            "critical": 15
+        },
+        "format": "{icon}  {capacity}%",
+        "format-charging": "  {capacity}%",
+        "format-plugged": "  {capacity}%",
+        "format-full": "  {capacity}%",
+        "format-icons": [
+            "",
+            "",
+            "",
+            "",
+            ""
+        ]
+    },
+    "cpu": {
+        "format": "  {usage}%",
+        "interval": 2
+    },
+    "memory": {
+        "format": "  {percentage}%",
+        "interval": 5
+    },
+    "tray": {
+        "icon-size": 15,
+        "spacing": 8
+    },
+    "custom/cava": {
+        "exec": "~/.config/waybar/scripts/cava.sh",
+        "format": "󰎆 {}",
+        "tooltip": false,
+        "on-click": "kitty --class floating_cava -e cava"
+    },
+    "custom/theme-toggle": {
+        "exec": "/home/tyme/.local/bin/tyme-theme status",
+        "return-type": "json",
+        "interval": 5,
+        "signal": 8,
+        "format": "{}",
+        "on-click": "/home/tyme/.local/bin/tyme-theme next",
+        "on-click-right": "/home/tyme/.local/bin/tyme-theme prev",
+        "on-click-middle": "/home/tyme/.local/bin/tyme-theme menu"
+    }
+}

@@ -1,0 +1,1798 @@
+#!/usr/bin/env python3
+"""Switch the full Arch/Hyprland rice across static palettes or matugen."""
+
+import colorsys
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+
+HOME = Path.home()
+CFG = HOME / ".config"
+SHARE = HOME / ".local/share"
+
+THEME_ORDER = ["blue", "red", "green", "purple"]
+
+THEMES = {
+    "blue": {
+        "name": "Dodger Blue",
+        "primary": "#1e90ff",
+        "primary_rgb": "30, 144, 255",
+        "primary_hex": "1e90ff",
+        "secondary": "#58a6ff",
+        "secondary_rgb": "88, 166, 255",
+        "secondary_hex": "58a6ff",
+        "tertiary": "#00d2ff",
+        "tertiary_hex": "00d2ff",
+        "bg_deep": "#0b0f17",
+        "bg_deep_rgb": "11, 16, 26",
+        "bg_card": "#141b2a",
+        "bg_card_rgb": "20, 27, 42",
+        "bg_mako": "#0d1117e6",
+        "fg": "#e6edf3",
+        "fg_muted": "#7d8590",
+        "cava_grad": ("#0b3b75", "#1e90ff", "#00b4ff", "#5ce1ff"),
+        "btop_theme": "dodger-midnight",
+        "bash_grad": (
+            "30;144;255",
+            "22;89;156",
+            "17;61;107",
+            "13;40;71",
+            "15;23;36",
+        ),
+        "cmatrix_color": "blue",
+        "tty_clock_color": "4",
+        "power_color": "#ff6b81",
+        "power_border": "rgba(255, 71, 87, 0.55)",
+        "power_hover": "#ff4757",
+        "wallpaper": str(CFG / "hypr/images/wallpaperv1.png"),
+    },
+    "red": {
+        "name": "Crimson Red",
+        "primary": "#ff2e4c",
+        "primary_rgb": "255, 46, 76",
+        "primary_hex": "ff2e4c",
+        "secondary": "#ff6b81",
+        "secondary_rgb": "255, 107, 129",
+        "secondary_hex": "ff6b81",
+        "tertiary": "#ff4757",
+        "tertiary_hex": "ff4757",
+        "bg_deep": "#120b0e",
+        "bg_deep_rgb": "20, 10, 14",
+        "bg_card": "#221016",
+        "bg_card_rgb": "34, 16, 22",
+        "bg_mako": "#160b0ee6",
+        "fg": "#f5e9ec",
+        "fg_muted": "#a3838c",
+        "cava_grad": ("#5e0b18", "#ff2e4c", "#ff4757", "#ff7b91"),
+        "btop_theme": "crimson-midnight",
+        "bash_grad": (
+            "255;46;76",
+            "184;31;54",
+            "122;22;38",
+            "74;16;26",
+            "32;11;16",
+        ),
+        "cmatrix_color": "red",
+        "tty_clock_color": "1",
+        "power_color": "#ff6b81",
+        "power_border": "rgba(255, 46, 76, 0.60)",
+        "power_hover": "#ff2e4c",
+        "wallpaper": str(CFG / "hypr/images/wallpaper2.png"),
+    },
+    "green": {
+        "name": "Cyber Emerald",
+        "primary": "#00e676",
+        "primary_rgb": "0, 230, 118",
+        "primary_hex": "00e676",
+        "secondary": "#5ae392",
+        "secondary_rgb": "90, 227, 146",
+        "secondary_hex": "5ae392",
+        "tertiary": "#00ffa3",
+        "tertiary_hex": "00ffa3",
+        "bg_deep": "#08120e",
+        "bg_deep_rgb": "8, 18, 14",
+        "bg_card": "#11241c",
+        "bg_card_rgb": "17, 36, 28",
+        "bg_mako": "#091410e6",
+        "fg": "#e6f5ee",
+        "fg_muted": "#7ba38f",
+        "cava_grad": ("#064226", "#00b85c", "#00e676", "#69ffad"),
+        "btop_theme": "emerald-midnight",
+        "bash_grad": (
+            "0;230;118",
+            "11;153;84",
+            "12;102;59",
+            "11;66;40",
+            "11;31;21",
+        ),
+        "cmatrix_color": "green",
+        "tty_clock_color": "2",
+        "power_color": "#ff6b81",
+        "power_border": "rgba(255, 71, 87, 0.55)",
+        "power_hover": "#ff4757",
+        "wallpaper": str(CFG / "hypr/images/wallpaper3.png"),
+    },
+    "purple": {
+        "name": "Neon Violet",
+        "primary": "#a855f7",
+        "primary_rgb": "168, 85, 247",
+        "primary_hex": "a855f7",
+        "secondary": "#c084fc",
+        "secondary_rgb": "192, 132, 252",
+        "secondary_hex": "c084fc",
+        "tertiary": "#e879f9",
+        "tertiary_hex": "e879f9",
+        "bg_deep": "#0f0a17",
+        "bg_deep_rgb": "15, 10, 23",
+        "bg_card": "#1d142b",
+        "bg_card_rgb": "29, 20, 43",
+        "bg_mako": "#110b1be6",
+        "fg": "#f1ebfa",
+        "fg_muted": "#9380b0",
+        "cava_grad": ("#3b1566", "#7e22ce", "#a855f7", "#e879f9"),
+        "btop_theme": "violet-midnight",
+        "bash_grad": (
+            "168;85;247",
+            "121;56;184",
+            "83;38;128",
+            "52;24;82",
+            "26;14;41",
+        ),
+        "cmatrix_color": "magenta",
+        "tty_clock_color": "5",
+        "power_color": "#ff6b81",
+        "power_border": "rgba(255, 71, 87, 0.55)",
+        "power_hover": "#ff4757",
+        "wallpaper": str(CFG / "hypr/images/wallpaper4.png"),
+    },
+}
+
+
+def _hex_to_rgb_tuple(hx: str) -> tuple[int, int, int]:
+    hx = hx.lstrip("#")
+    return int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
+
+
+def _hex_to_rgb_csv(hx: str) -> str:
+    r, g, b = _hex_to_rgb_tuple(hx)
+    return f"{r}, {g}, {b}"
+
+
+def _blend_rgb(c1: str, c2: str, t_ratio: float) -> tuple[int, int, int]:
+    r1, g1, b1 = _hex_to_rgb_tuple(c1)
+    r2, g2, b2 = _hex_to_rgb_tuple(c2)
+    return (
+        round(r1 + (r2 - r1) * t_ratio),
+        round(g1 + (g2 - g1) * t_ratio),
+        round(b1 + (b2 - b1) * t_ratio),
+    )
+
+
+def _blend_hex(c1: str, c2: str, t_ratio: float) -> str:
+    r, g, b = _blend_rgb(c1, c2, t_ratio)
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def _blend_semi(c1: str, c2: str, t_ratio: float) -> str:
+    r, g, b = _blend_rgb(c1, c2, t_ratio)
+    return f"{r};{g};{b}"
+
+
+# Visible curses/ANSI colors supported by cmatrix and tty-clock (matches kitty current-theme.conf).
+_ANSI_PALETTE = (
+    ("red", "1", "#ff5c77"),
+    ("green", "2", "#2ed573"),
+    ("yellow", "3", "#ffa502"),
+    ("blue", "4", "#1e90ff"),
+    ("magenta", "5", "#a371f7"),
+    ("cyan", "6", "#00d2ff"),
+)
+
+
+def _nearest_ansi_color(hx: str) -> tuple[str, str]:
+    """Map an arbitrary hex color to the closest cmatrix name and tty-clock ANSI index."""
+    r, g, b = _hex_to_rgb_tuple(hx)
+    h, s, _ = colorsys.rgb_to_hsv(r / 255.0, g / 255.0, b / 255.0)
+    if s < 0.15:
+        return "white", "7"
+
+    best_name, best_idx, best_dist = "cyan", "6", 2.0
+    for name, idx, cand_hex in _ANSI_PALETTE:
+        cr, cg, cb = _hex_to_rgb_tuple(cand_hex)
+        ch, _, _ = colorsys.rgb_to_hsv(cr / 255.0, cg / 255.0, cb / 255.0)
+        dh = abs(h - ch)
+        dist = min(dh, 1.0 - dh)
+        if dist < best_dist:
+            best_name, best_idx, best_dist = name, idx, dist
+    return best_name, best_idx
+
+
+def _current_hyprpaper_wallpaper() -> str | None:
+    hp = CFG / "hypr/hyprpaper.conf"
+    if not hp.exists():
+        return None
+    m = re.search(r"^\s*path\s*=\s*(.+)$", hp.read_text(), flags=re.M)
+    if m:
+        cand = Path(m.group(1).strip())
+        if cand.exists():
+            return str(cand)
+    return None
+
+
+def build_matugen_theme(wallpaper_arg: str | None) -> dict:
+    wp = wallpaper_arg or _current_hyprpaper_wallpaper()
+    if not wp or not Path(wp).exists():
+        wp = resolve_wallpaper(THEMES["blue"])
+    if not wp:
+        raise RuntimeError("No wallpaper found for matugen")
+
+    res = subprocess.run(
+        ["matugen", "image", "-j", "hex", "-m", "dark", "--source-color-index", "0", wp],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    data = json.loads(res.stdout)
+    cols = data["colors"]
+    primary = cols["primary"]["dark"]["color"]
+    secondary = cols["secondary"]["dark"]["color"]
+    tertiary = cols["tertiary"]["dark"]["color"]
+    bg_deep = cols["surface"]["dark"]["color"]
+    bg_card = cols["surface_container"]["dark"]["color"]
+    fg = cols["on_surface"]["dark"]["color"]
+    fg_muted = cols["on_surface_variant"]["dark"]["color"]
+
+    cmatrix_color, tty_clock_color = _nearest_ansi_color(primary)
+    t = {
+        "name": f"Matugen ({Path(wp).stem})",
+        "primary": primary,
+        "primary_rgb": _hex_to_rgb_csv(primary),
+        "primary_hex": primary.lstrip("#"),
+        "secondary": secondary,
+        "secondary_rgb": _hex_to_rgb_csv(secondary),
+        "secondary_hex": secondary.lstrip("#"),
+        "tertiary": tertiary,
+        "tertiary_hex": tertiary.lstrip("#"),
+        "bg_deep": bg_deep,
+        "bg_deep_rgb": _hex_to_rgb_csv(bg_deep),
+        "bg_card": bg_card,
+        "bg_card_rgb": _hex_to_rgb_csv(bg_card),
+        "bg_mako": f"{bg_deep}e6",
+        "fg": fg,
+        "fg_muted": fg_muted,
+        "cava_grad": (_blend_hex(primary, bg_deep, 0.55), secondary, primary, tertiary),
+        "btop_theme": "tyme-matugen",
+        "bash_grad": (
+            _blend_semi(primary, bg_deep, 0.0),
+            _blend_semi(primary, bg_deep, 0.28),
+            _blend_semi(primary, bg_deep, 0.52),
+            _blend_semi(primary, bg_deep, 0.72),
+            _blend_semi(bg_card, bg_deep, 0.5),
+        ),
+        "cmatrix_color": cmatrix_color,
+        "tty_clock_color": tty_clock_color,
+        "power_color": "#ff6b81",
+        "power_border": "rgba(255, 71, 87, 0.55)",
+        "power_hover": "#ff4757",
+        "wallpaper": wp,
+    }
+    SHARE.mkdir(parents=True, exist_ok=True)
+    (SHARE / "tyme-matugen.json").write_text(json.dumps(t, indent=2))
+    return t
+
+
+def write_bash_env(theme_key: str, t: dict) -> None:
+    g1, g2, g3, g4, g5 = t["bash_grad"]
+    SHARE.mkdir(parents=True, exist_ok=True)
+    fzf_opts = (
+        f"--color=bg+:{t['bg_card']},bg:{t['bg_deep']},spinner:{t['tertiary']},"
+        f"hl:{t['primary']},fg:{t['fg']},header:{t['secondary']},"
+        f"info:{t['secondary']},pointer:{t['primary']},marker:{t['tertiary']},"
+        f"fg+:{t['fg']},prompt:{t['primary']},hl+:{t['primary']},border:{t['primary']}"
+    )
+    (SHARE / "tyme-theme.env").write_text(
+        f'TYME_THEME="{theme_key}"\n'
+        f'TYME_RGB_1="{g1}"\n'
+        f'TYME_RGB_2="{g2}"\n'
+        f'TYME_RGB_3="{g3}"\n'
+        f'TYME_RGB_4="{g4}"\n'
+        f'TYME_RGB_5="{g5}"\n'
+        f'TYME_CMATRIX="{t["cmatrix_color"]}"\n'
+        f'TYME_TTYCLOCK="{t["tty_clock_color"]}"\n'
+        f'TYME_PRIMARY="{t["primary"]}"\n'
+        f'TYME_SECONDARY="{t["secondary"]}"\n'
+        f'TYME_BG_DEEP="{t["bg_deep"]}"\n'
+        f'TYME_BG_CARD="{t["bg_card"]}"\n'
+        f'TYME_FG="{t["fg"]}"\n'
+        f'TYME_FG_MUTED="{t["fg_muted"]}"\n'
+        f'TYME_SLURP_BORDER="{t["primary"]}ff"\n'
+        f'TYME_SLURP_BG="{t["bg_deep"]}55"\n'
+        f'TYME_SLURP_SEL="{t["primary"]}22"\n'
+        f'export FZF_DEFAULT_OPTS="{fzf_opts}"\n'
+    )
+
+
+def write_hypr_general(t: dict) -> None:
+    (CFG / "hypr/conf/general.lua").write_text(
+        f'''hl.config({{
+    general = {{
+        gaps_in = 6,
+        gaps_out = 10,
+        border_size = 2,
+
+        ["col.active_border"] = {{
+            colors = {{
+                "rgba({t["primary_hex"]}ee)",
+                "rgba({t["tertiary_hex"]}ee)",
+                "rgba({t["secondary_hex"]}ee)",
+            }},
+            angle = 45,
+        }},
+
+        ["col.inactive_border"] = "rgba({t["primary_hex"]}38)",
+
+        layout = "dwindle",
+        resize_on_border = true,
+    }},
+}})
+'''
+    )
+
+
+def resolve_wallpaper(t: dict) -> str | None:
+    wp = Path(t["wallpaper"])
+    if wp.exists():
+        return str(wp)
+    stem = wp.stem
+    for ext in (".png", ".jpg", ".jpeg", ".webp"):
+        cand = wp.with_name(stem + ext)
+        if cand.exists():
+            return str(cand)
+    return None
+
+
+def update_hyprlock(t: dict, wallpaper_path: str | None) -> None:
+    path = CFG / "hypr/hyprlock.conf"
+    if not path.exists():
+        return
+    txt = path.read_text()
+    if wallpaper_path:
+        txt = re.sub(
+            r"^(\s*path\s*=\s*).*$",
+            rf"\1{wallpaper_path}",
+            txt,
+            flags=re.M,
+        )
+    txt = re.sub(
+        r"(\bborder_color\s*=\s*)rgb\([^)]+\)",
+        rf"\1rgb({t['primary_rgb']})",
+        txt,
+    )
+    txt = re.sub(
+        r"(\bouter_color\s*=\s*)rgb\([^)]+\)",
+        rf"\1rgb({t['primary_rgb']})",
+        txt,
+    )
+    txt = re.sub(
+        r"(\bcheck_color\s*=\s*)rgb\([^)]+\)",
+        rf"\1rgb({t['secondary_rgb']})",
+        txt,
+    )
+    txt = re.sub(
+        r'(text\s*=\s*cmd\[update:30000\].*?\n\s*color\s*=\s*)rgb\([^)]+\)',
+        rf"\1rgb({t['secondary_rgb']})",
+        txt,
+        flags=re.S,
+    )
+    path.write_text(txt)
+
+
+def active_monitors() -> list[str]:
+    try:
+        res = subprocess.run(
+            ["hyprctl", "monitors", "-j"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            mons = [m["name"] for m in json.loads(res.stdout) if m.get("name")]
+            if mons:
+                return mons
+    except Exception:
+        pass
+    return ["eDP-1"]
+
+
+def write_hyprpaper(wallpaper_path: str | None) -> None:
+    if not wallpaper_path:
+        return
+    blocks = []
+    for mon in active_monitors():
+        blocks.append(
+            f"""wallpaper {{
+    monitor = {mon}
+    path = {wallpaper_path}
+    fit_mode = cover
+}}"""
+        )
+    (CFG / "hypr/hyprpaper.conf").write_text("\n\n".join(blocks) + "\n")
+
+
+def write_waybar(t: dict) -> None:
+    p, s = t["primary"], t["secondary"]
+    pr, sr = t["primary_rgb"], t["secondary_rgb"]
+    dr, cr = t["bg_deep_rgb"], t["bg_card_rgb"]
+    bg_deep, fg, muted = t["bg_deep"], t["fg"], t["fg_muted"]
+
+    (CFG / "waybar/style.css").write_text(
+        f"""* {{
+    border: none;
+    border-radius: 0;
+    font-family: "JetBrainsMono Nerd Font", "Noto Sans", sans-serif;
+    font-size: 12.5px;
+    font-weight: 700;
+    min-height: 0;
+}}
+
+window#waybar {{
+    background-color: rgba({dr}, 0.80);
+    border: 1.5px solid rgba({pr}, 0.55);
+    border-radius: 999px;
+    padding: 3px 6px;
+}}
+
+#workspaces,
+#window,
+#clock,
+#language,
+#pulseaudio,
+#network,
+#battery,
+#cpu,
+#memory,
+#tray,
+#custom-cava {{
+    background-color: rgba({cr}, 0.88);
+    color: {fg};
+    border: 1px solid rgba({sr}, 0.28);
+    border-radius: 999px;
+    padding: 4px 12px;
+    margin: 3px 2px;
+    transition: all 0.2s ease;
+}}
+
+#workspaces {{
+    padding: 3px 6px;
+    margin-left: 4px;
+}}
+
+#workspaces button {{
+    color: {muted};
+    padding: 0 7px;
+    border-radius: 999px;
+    transition: all 0.2s ease;
+}}
+
+#workspaces button:hover {{
+    color: {s};
+    background-color: rgba({pr}, 0.18);
+}}
+
+#workspaces button.active {{
+    color: {bg_deep};
+    background-color: {p};
+    padding: 0 13px;
+}}
+
+#workspaces button.urgent {{
+    color: {bg_deep};
+    background-color: #ff4757;
+}}
+
+#window {{
+    color: {fg};
+}}
+
+window#waybar.empty #window {{
+    background: transparent;
+    border: none;
+    padding: 0;
+    margin: 0;
+}}
+
+#clock {{
+    background-color: {p};
+    color: {bg_deep};
+    border-color: {s};
+    font-weight: 800;
+}}
+
+#custom-cava {{
+    color: {s};
+    border-color: rgba({pr}, 0.45);
+    letter-spacing: 1.5px;
+    padding: 4px 13px;
+}}
+
+#pulseaudio:hover,
+#network:hover,
+#custom-cava:hover {{
+    background-color: rgba({pr}, 0.22);
+    border-color: {p};
+}}
+
+#battery.charging {{
+    color: #2ed573;
+    border-color: rgba(46, 213, 115, 0.55);
+}}
+
+#battery.plugged {{
+    color: {s};
+    border-color: rgba({sr}, 0.55);
+}}
+
+#battery.full {{
+    color: {s};
+    border-color: rgba({pr}, 0.55);
+}}
+
+#battery.warning:not(.charging) {{
+    color: #ffa502;
+    border-color: rgba(255, 165, 2, 0.65);
+}}
+
+#battery.critical:not(.charging) {{
+    color: #ff4757;
+    border-color: #ff4757;
+}}
+
+#tray {{
+    margin-right: 4px;
+}}
+
+#pulseaudio.muted,
+#network.disconnected {{
+    color: #ff6b81;
+    border-color: rgba(255, 71, 87, 0.65);
+}}
+
+#custom-theme-toggle {{
+    background-color: rgba({pr}, 0.16);
+    color: {p};
+    border: 1.5px solid {p};
+    border-radius: 999px;
+    padding: 2px 12px;
+    margin: 3px 3px;
+    font-size: 13px;
+    letter-spacing: 2px;
+    transition: all 0.2s ease;
+}}
+
+#custom-theme-toggle:hover {{
+    background-color: rgba({pr}, 0.30);
+    border-color: {s};
+}}
+"""
+    )
+
+    (CFG / "waybar/sidebar.css").write_text(
+        f"""* {{
+    border: none;
+    border-radius: 0;
+    font-family: "JetBrainsMono Nerd Font", "Noto Sans", sans-serif;
+    font-weight: 700;
+    min-height: 0;
+    min-width: 0;
+}}
+
+window#waybar.sidebar {{
+    background-color: rgba({dr}, 0.80);
+    border: 1.5px solid rgba({pr}, 0.55);
+    border-radius: 999px;
+}}
+
+#custom-launcher,
+#custom-term,
+#custom-files,
+#custom-browser,
+#custom-nvim,
+#custom-wallpaper,
+#custom-wifi,
+#custom-lock,
+#custom-power {{
+    font-size: 20px;
+    background-color: rgba({cr}, 0.90);
+    color: {fg};
+    border: 1px solid rgba({sr}, 0.30);
+    border-radius: 999px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    margin: 3px 6px;
+    transition: all 0.2s ease;
+}}
+
+#custom-launcher {{
+    background-color: {p};
+    color: {bg_deep};
+    border-color: {s};
+    margin-top: 8px;
+}}
+
+#custom-launcher:hover,
+#custom-term:hover,
+#custom-files:hover,
+#custom-browser:hover,
+#custom-nvim:hover,
+#custom-wallpaper:hover,
+#custom-wifi:hover,
+#custom-lock:hover {{
+    background-color: {p};
+    color: {bg_deep};
+    border-color: {s};
+}}
+
+#custom-power {{
+    color: {t["power_color"]};
+    border-color: {t["power_border"]};
+    margin-bottom: 8px;
+}}
+
+#custom-power:hover {{
+    background-color: {t["power_hover"]};
+    color: {bg_deep};
+    border-color: {t["power_hover"]};
+}}
+
+#taskbar {{
+    background-color: rgba({cr}, 0.90);
+    border: 1px solid rgba({sr}, 0.30);
+    border-radius: 999px;
+    padding: 6px 0;
+    margin: 3px 6px;
+}}
+
+#taskbar button {{
+    border-radius: 999px;
+    padding: 5px;
+    margin: 2px 5px;
+    transition: all 0.2s ease;
+}}
+
+#taskbar button.active {{
+    background-color: rgba({pr}, 0.32);
+    border: 1px solid {p};
+}}
+
+#taskbar button:hover {{
+    background-color: rgba({pr}, 0.18);
+}}
+"""
+    )
+
+
+def _rgb_semi_to_hex(rgb_semi: str) -> str:
+    r, g, b = (int(x) for x in rgb_semi.split(";"))
+    return f"#{r:02x}{g:02x}{b:02x}"
+
+
+def write_kitty(t: dict) -> None:
+    p, s, bg, fg = t["primary"], t["secondary"], t["bg_deep"], t["fg"]
+    bg_card, muted = t["bg_card"], t["fg_muted"]
+    g1, g2, g3, g4, g5 = (_rgb_semi_to_hex(c) for c in t["bash_grad"])
+    ansi = {
+        "1": "#ff5c77",
+        "9": "#ff7b91",
+        "2": "#2ed573",
+        "10": "#5ae392",
+        "3": "#ffa502",
+        "11": "#ffc048",
+        "4": "#1e90ff",
+        "12": "#58a6ff",
+        "5": "#a371f7",
+        "13": "#bc8cff",
+        "6": "#00d2ff",
+        "14": "#5ce1ff",
+    }
+    slot = t["tty_clock_color"]
+    if t["btop_theme"] != "tyme-matugen" and slot in ansi:
+        ansi[slot] = p
+        ansi[str(int(slot) + 8)] = s
+    (CFG / "kitty/current-theme.conf").write_text(
+        f"""## name: {t["name"]} Midnight
+
+foreground              {fg}
+background              {bg}
+selection_foreground    {bg}
+selection_background    {p}
+
+cursor                  {p}
+cursor_text_color       {bg}
+url_color               {s}
+
+active_border_color     {p}
+inactive_border_color   {bg_card}
+bell_border_color       #ff4757
+
+tab_bar_background      {bg}
+active_tab_foreground   {bg}
+active_tab_background   {p}
+inactive_tab_foreground {muted}
+inactive_tab_background {bg_card}
+
+color0  {bg_card}
+color8  #485468
+color1  {ansi["1"]}
+color9  {ansi["9"]}
+color2  {ansi["2"]}
+color10 {ansi["10"]}
+color3  {ansi["3"]}
+color11 {ansi["11"]}
+color4  {ansi["4"]}
+color12 {ansi["12"]}
+color5  {ansi["5"]}
+color13 {ansi["13"]}
+color6  {ansi["6"]}
+color14 {ansi["14"]}
+color7  #c9d1d9
+color15 #f0f6fc
+
+# Dynamic theme palette slots (live-recolored on SIGUSR1)
+color200 {g1}
+color201 {g2}
+color202 {g3}
+color203 {g4}
+color204 {g5}
+color205 {s}
+"""
+    )
+
+
+def write_rofi(t: dict) -> None:
+    (CFG / "rofi/config.rasi").write_text(
+        f"""configuration {{
+    modi: "drun,run,window";
+    show-icons: true;
+    display-drun: "󰣇 ";
+    display-run: " ";
+    display-window: " ";
+    drun-display-format: "{{name}}";
+    font: "JetBrainsMono Nerd Font Bold 11.5";
+}}
+
+@theme "/dev/null"
+
+* {{
+    bg: rgba({t["bg_deep_rgb"]}, 0.90);
+    bg-alt: rgba({t["bg_card_rgb"]}, 0.95);
+    fg: {t["fg"]};
+    fg-muted: {t["fg_muted"]};
+    accent: {t["primary"]};
+    accent-soft: rgba({t["primary_rgb"]}, 0.22);
+    background-color: transparent;
+    text-color: @fg;
+}}
+
+window {{
+    width: 500px;
+    background-color: @bg;
+    border: 2px solid;
+    border-color: @accent;
+    border-radius: 20px;
+    padding: 18px;
+}}
+
+inputbar {{
+    background-color: @bg-alt;
+    border: 1.5px solid;
+    border-color: @accent;
+    border-radius: 999px;
+    padding: 9px 15px;
+    margin: 0 0 12px 0;
+    children: [prompt, entry];
+}}
+
+prompt {{
+    text-color: @accent;
+    padding: 0 8px 0 0;
+}}
+
+entry {{
+    placeholder: "Search apps or commands...";
+    placeholder-color: @fg-muted;
+}}
+
+listview {{
+    lines: 7;
+    spacing: 5px;
+    scrollbar: false;
+}}
+
+element {{
+    padding: 8px 14px;
+    border-radius: 999px;
+}}
+
+element alternate.normal {{
+    background-color: transparent;
+}}
+
+element selected {{
+    background-color: @accent;
+    text-color: {t["bg_deep"]};
+}}
+
+element-text selected {{
+    text-color: {t["bg_deep"]};
+}}
+
+element-icon {{
+    size: 22px;
+    padding: 0 10px 0 0;
+}}
+"""
+    )
+
+
+def write_mako_dunst(t: dict) -> None:
+    (CFG / "mako/config").write_text(
+        f"""# {t["name"]} Mako Theme
+font=JetBrainsMono Nerd Font 10.5
+width=340
+height=120
+margin=14
+padding=14
+border-size=2
+border-radius=14
+icons=1
+max-icon-size=40
+markup=1
+actions=1
+format=<b>%s</b>\\n%b
+
+background-color={t["bg_mako"]}
+text-color={t["fg"]}
+border-color={t["primary"]}
+progress-color=over {t["primary"]}88
+
+default-timeout=5000
+ignore-timeout=0
+layer=overlay
+anchor=top-right
+
+[urgency=low]
+border-color={t["secondary"]}88
+text-color={t["fg_muted"]}
+default-timeout=3000
+
+[urgency=normal]
+border-color={t["primary"]}
+text-color={t["fg"]}
+
+[urgency=high]
+border-color=#ff4757
+text-color=#ff6b81
+default-timeout=0
+"""
+    )
+
+    dunst = CFG / "dunst/dunstrc"
+    if dunst.exists():
+        dunst.write_text(
+            f"""[global]
+    font = JetBrainsMono Nerd Font 11
+    width = 320
+    offset = 12x12
+    corner_radius = 16
+    frame_width = 2
+    frame_color = "{t["primary"]}"
+    separator_color = frame
+    background = "{t["bg_deep"]}"
+    foreground = "{t["fg"]}"
+    timeout = 5
+
+[urgency_low]
+    background = "{t["bg_deep"]}"
+    foreground = "{t["fg_muted"]}"
+    frame_color = "{t["secondary"]}"
+
+[urgency_normal]
+    background = "{t["bg_deep"]}"
+    foreground = "{t["fg"]}"
+    frame_color = "{t["primary"]}"
+
+[urgency_critical]
+    background = "{t["bg_deep"]}"
+    foreground = "#ff4757"
+    frame_color = "#ff4757"
+    timeout = 0
+"""
+        )
+
+
+def write_fastfetch(t: dict) -> None:
+    (CFG / "fastfetch/config.jsonc").write_text(
+        f"""{{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {{
+    "type": "file",
+    "source": "~/.config/fastfetch/logo.txt",
+    "color": {{
+      "1": "38;5;200"
+    }},
+    "padding": {{
+      "top": 1,
+      "left": 2,
+      "right": 3
+    }}
+  }},
+  "display": {{
+    "separator": " ➜ ",
+    "color": {{
+      "keys": "38;5;200",
+      "title": "38;5;205"
+    }}
+  }},
+  "modules": [
+    "title",
+    {{ "type": "custom", "format": "──────────────────────────────" }},
+    {{ "type": "os", "key": "󰣇 OS" }},
+    {{ "type": "kernel", "key": " Kernel" }},
+    {{ "type": "wm", "key": " WM" }},
+    {{ "type": "shell", "key": " Shell" }},
+    {{ "type": "terminal", "key": " Term" }},
+    {{ "type": "cpu", "key": " CPU", "showPeCoreCount": false }},
+    {{ "type": "memory", "key": " RAM" }},
+    {{ "type": "packages", "key": "󰏖 Pkgs" }},
+    {{ "type": "uptime", "key": "󰥔 Uptime" }},
+    "break",
+    {{ "type": "colors", "symbol": "circle" }}
+  ]
+}}
+"""
+    )
+
+
+def write_cava(t: dict) -> None:
+    c1, c2, c3, c4 = t["cava_grad"]
+    (CFG / "cava/config").write_text(
+        f"""[general]
+framerate = 60
+bars = 0
+live-config = 1
+
+[color]
+gradient = 1
+gradient_count = 4
+gradient_color_1 = '{c1}'
+gradient_color_2 = '{c2}'
+gradient_color_3 = '{c3}'
+gradient_color_4 = '{c4}'
+"""
+    )
+
+
+def write_eww(theme_key: str, t: dict) -> None:
+    p, s = t["primary"], t["secondary"]
+    pr, sr = t["primary_rgb"], t["secondary_rgb"]
+    dr, cr = t["bg_deep_rgb"], t["bg_card_rgb"]
+    bg, fg, muted = t["bg_deep"], t["fg"], t["fg_muted"]
+    ter = t.get("tertiary", s)
+    run_quiet([
+        "python3",
+        str(CFG / "eww/scripts/drumcat_svg.py"),
+        p,
+        s,
+        bg,
+        t["bg_card"],
+        fg,
+        muted,
+    ])
+    (CFG / "eww/eww.scss").write_text(
+        f"""* {{
+  all: unset;
+  font-family: "JetBrainsMono Nerd Font", "Inter", sans-serif;
+}}
+
+.dash-root {{
+  background-color: rgba({dr}, 0.92);
+  border: 1.5px solid rgba({pr}, 0.65);
+  border-radius: 22px;
+  padding: 14px;
+}}
+
+.card {{
+  background-color: rgba({cr}, 0.90);
+  border: 1px solid rgba({sr}, 0.32);
+  border-radius: 16px;
+  padding: 12px;
+}}
+
+.theme-card {{
+  padding: 8px 10px;
+}}
+
+.theme-pill {{
+  background-color: {bg};
+  color: {fg};
+  border: 1.5px solid rgba({sr}, 0.45);
+  border-radius: 999px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 800;
+  transition: all 180ms ease-out;
+}}
+
+.theme-pill:hover {{
+  background-color: {p};
+  color: {bg};
+  border-color: {p};
+}}
+
+.pill-blue {{ border-color: #1e90ff; }}
+.pill-red {{ border-color: #ff2e4c; }}
+.pill-green {{ border-color: #00e676; }}
+.pill-purple {{ border-color: #a855f7; }}
+.pill-wall {{ border-color: {s}; }}
+
+.pill-{theme_key} {{
+  background-color: {p};
+  color: {bg};
+  border-color: {p};
+}}
+
+.player-badge-btn {{
+  background-color: rgba({pr}, 0.14);
+  border: 1px solid rgba({pr}, 0.45);
+  border-radius: 999px;
+  padding: 3px 10px;
+  transition: all 160ms ease-out;
+}}
+
+.player-badge-btn:hover {{
+  background-color: rgba({pr}, 0.28);
+  border-color: {p};
+}}
+
+.ytm-tag {{
+  font-size: 10.5px;
+  font-weight: 800;
+  color: {p};
+}}
+
+.mini-icon-btn {{
+  background-color: {bg};
+  color: {fg};
+  border: 1px solid rgba({sr}, 0.40);
+  border-radius: 999px;
+  min-width: 26px;
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: 12px;
+  font-weight: 700;
+  transition: all 160ms ease-out;
+}}
+
+.mini-icon-btn:hover, .mini-active {{
+  background-color: {p};
+  color: {bg};
+  border-color: {p};
+}}
+
+.album-art {{
+  min-width: 68px;
+  min-height: 68px;
+  border-radius: 14px;
+  border: 1.5px solid {p};
+  background-color: {bg};
+  background-size: cover;
+  background-position: center;
+}}
+
+.album-fallback {{
+  font-size: 26px;
+  color: {p};
+}}
+
+.ytm-title {{
+  font-size: 14px;
+  font-weight: 800;
+  color: {fg};
+}}
+
+.ytm-artist {{
+  font-size: 11.5px;
+  color: {muted};
+}}
+
+.ytm-time {{
+  font-size: 10.5px;
+  font-weight: 700;
+  color: {s};
+}}
+
+.drumcat-box {{
+  background-color: rgba({dr}, 0.72);
+  border: 1px solid rgba({sr}, 0.30);
+  border-radius: 14px;
+  padding: 3px 5px;
+  transition: all 180ms ease-out;
+}}
+
+.drumcat-live {{
+  border-color: {p};
+  background-color: rgba({pr}, 0.14);
+}}
+
+.music-seek trough {{
+  background-color: {bg};
+  border-radius: 999px;
+  min-height: 7px;
+}}
+
+.music-seek highlight {{
+  background: linear-gradient(90deg, {p}, {ter});
+  border-radius: 999px;
+}}
+
+.music-seek slider {{
+  background-color: {fg};
+  border: 2px solid {p};
+  border-radius: 999px;
+  min-width: 13px;
+  min-height: 13px;
+  margin: -4px 0;
+}}
+
+.ctrl-btn {{
+  background-color: {bg};
+  color: {fg};
+  border: 1.5px solid rgba({pr}, 0.75);
+  border-radius: 999px;
+  padding: 7px 10px;
+  font-size: 14px;
+  font-weight: 700;
+  transition: all 160ms ease-out;
+}}
+
+.seek-btn {{
+  font-size: 11.5px;
+  padding: 7px 4px;
+}}
+
+.ctrl-btn:hover, .play-btn {{
+  background-color: {p};
+  color: {bg};
+  border-color: {p};
+}}
+
+.search-drawer {{
+  background-color: rgba({dr}, 0.78);
+  border: 1px solid rgba({pr}, 0.42);
+  border-radius: 12px;
+  padding: 8px;
+}}
+
+.search-input {{
+  background-color: {bg};
+  color: {fg};
+  border: 1.5px solid rgba({sr}, 0.50);
+  border-radius: 10px;
+  padding: 6px 10px;
+  font-size: 12.5px;
+  caret-color: {p};
+}}
+
+.search-input:focus {{
+  border-color: {p};
+}}
+
+.search-go-btn, .search-close-btn {{
+  background-color: {p};
+  color: {bg};
+  border-radius: 10px;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 800;
+  transition: all 150ms ease-out;
+}}
+
+.search-close-btn {{
+  background-color: {bg};
+  color: {muted};
+  border: 1px solid rgba({sr}, 0.35);
+}}
+
+.search-close-btn:hover {{
+  color: {fg};
+  border-color: {p};
+}}
+
+.src-pill {{
+  background-color: {bg};
+  color: {s};
+  border: 1px solid rgba({sr}, 0.38);
+  border-radius: 999px;
+  padding: 4px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  transition: all 150ms ease-out;
+}}
+
+.src-pill:hover {{
+  background-color: {p};
+  color: {bg};
+  border-color: {p};
+}}
+
+.search-item-btn {{
+  background-color: rgba({cr}, 0.85);
+  border: 1px solid rgba({sr}, 0.25);
+  border-radius: 10px;
+  padding: 6px 9px;
+  transition: all 150ms ease-out;
+}}
+
+.search-item-btn:hover {{
+  background-color: rgba({pr}, 0.22);
+  border-color: {p};
+}}
+
+.search-item-icon {{
+  color: {p};
+  font-size: 15px;
+}}
+
+.search-item-title {{
+  color: {fg};
+  font-size: 12px;
+  font-weight: 700;
+}}
+
+.search-item-sub {{
+  color: {muted};
+  font-size: 10.5px;
+}}
+
+.slider-icon {{
+  color: {p};
+  font-size: 17px;
+  min-width: 24px;
+}}
+
+.slider-num {{
+  color: {fg};
+  font-size: 12px;
+  min-width: 36px;
+}}
+
+.sfx-profile-row {{
+  padding-top: 2px;
+}}
+
+.sfx-profile-label {{
+  color: {fg};
+  font-size: 12px;
+  font-weight: 700;
+}}
+
+.sfx-profile-pill {{
+  background-color: rgba({pr}, 0.16);
+  color: {p};
+  border: 1.5px solid {p};
+  border-radius: 999px;
+  padding: 4px 12px;
+  transition: all 180ms ease-out;
+}}
+
+.sfx-profile-pill:hover {{
+  background-color: rgba({pr}, 0.30);
+  border-color: {s};
+}}
+
+.sfx-profile-name {{
+  color: {fg};
+  font-size: 11.5px;
+  font-weight: 800;
+}}
+
+.sfx-dot {{
+  color: rgba({sr}, 0.48);
+  font-size: 11px;
+}}
+
+.sfx-dot-active {{
+  color: {p};
+  font-size: 12px;
+}}
+
+.dodger-scale trough {{
+  background-color: {bg};
+  border-radius: 999px;
+  min-height: 10px;
+}}
+
+.dodger-scale highlight {{
+  background-color: {p};
+  border-radius: 999px;
+}}
+
+.circ-gauge {{
+  color: {p};
+  background-color: {bg};
+  min-width: 54px;
+  min-height: 54px;
+  font-size: 15px;
+}}
+
+.gauge-lbl {{
+  color: {fg};
+  font-size: 11.5px;
+  font-weight: 700;
+}}
+
+.tiles-card {{
+  padding: 10px;
+}}
+
+.tile-btn {{
+  background-color: {bg};
+  color: {fg};
+  border: 1.5px solid rgba({pr}, 0.55);
+  border-radius: 14px;
+  min-height: 66px;
+  padding: 8px 6px;
+  transition: all 180ms ease-out;
+}}
+
+.tile-btn:hover, .tile-active {{
+  background-color: {p};
+  color: {bg};
+  border-color: {p};
+}}
+
+.tile-icon {{
+  font-size: 19px;
+  font-weight: 700;
+}}
+
+.tile-lbl {{
+  font-size: 11px;
+  font-weight: 800;
+}}
+
+.power-drawer {{
+  padding-top: 2px;
+}}
+
+.power-pill {{
+  background-color: {bg};
+  color: {fg};
+  border: 1.5px solid rgba({sr}, 0.45);
+  border-radius: 12px;
+  padding: 8px 6px;
+  font-size: 11.5px;
+  font-weight: 800;
+  transition: all 160ms ease-out;
+}}
+
+.power-pill:hover {{
+  background-color: {p};
+  color: {bg};
+  border-color: {p};
+}}
+
+.danger-btn {{
+  border-color: {t["power_hover"]};
+  color: {t["power_hover"]};
+}}
+
+.danger-btn:hover, .danger-btn.tile-active {{
+  background-color: {t["power_hover"]};
+  color: {bg};
+  border-color: {t["power_hover"]};
+}}
+"""
+    )
+
+
+
+def write_gtk(t: dict) -> None:
+    p, s, bg, fg = t["primary"], t["secondary"], t["bg_deep"], t["fg"]
+    css = (
+        f"@define-color accent_color {p};\n"
+        f"@define-color accent_bg_color {p};\n"
+        f"@define-color accent_fg_color {bg};\n"
+        f"@define-color theme_selected_bg_color {p};\n"
+        f"@define-color theme_selected_fg_color {bg};\n"
+        f"@define-color link_color {s};\n"
+        f"@define-color theme_button_decoration_focus_breeze {p};\n"
+        f"@define-color theme_button_decoration_hover_breeze {s};\n"
+        f"@define-color window_fg_color {fg};\n"
+    )
+    for gdir in ("gtk-3.0", "gtk-4.0"):
+        d = CFG / gdir
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "tyme-accent.css").write_text(css)
+        gtk_css = d / "gtk.css"
+        if not gtk_css.exists() or "tyme-accent.css" not in gtk_css.read_text():
+            gtk_css.write_text("@import 'colors.css';\n@import 'tyme-accent.css';\n")
+
+
+def write_qt6ct(t: dict) -> None:
+    p, s, bg, card, fg, muted = (
+        t["primary"],
+        t["secondary"],
+        t["bg_deep"],
+        t["bg_card"],
+        t["fg"],
+        t["fg_muted"],
+    )
+    qt_colors = CFG / "qt6ct/colors"
+    qt_colors.mkdir(parents=True, exist_ok=True)
+    # 20-role Qt QPalette list (WindowText..PlaceholderText)
+    active = ", ".join([
+        fg, card, card, fg, bg, muted, fg, fg, fg, bg, bg, "#000000",
+        p, bg, s, t["tertiary"], card, fg, bg, fg, muted,
+    ])
+    disabled = ", ".join([
+        muted, card, card, muted, bg, muted, muted, fg, muted, bg, bg, "#000000",
+        card, muted, s, t["tertiary"], card, fg, bg, fg, muted,
+    ])
+    (qt_colors / "tyme.conf").write_text(
+        "[ColorScheme]\n"
+        f"active_colors={active}\n"
+        f"disabled_colors={disabled}\n"
+        f"inactive_colors={active}\n"
+    )
+
+
+def write_nvim(t: dict) -> None:
+    lua_cfg = CFG / "nvim/lua/config"
+    if not (CFG / "nvim").exists():
+        return
+    lua_cfg.mkdir(parents=True, exist_ok=True)
+    (lua_cfg / "tyme_palette.lua").write_text(
+        "return {\n"
+        f'  primary = "{t["primary"]}",\n'
+        f'  secondary = "{t["secondary"]}",\n'
+        f'  tertiary = "{t["tertiary"]}",\n'
+        f'  bg_deep = "{t["bg_deep"]}",\n'
+        f'  bg_card = "{t["bg_card"]}",\n'
+        f'  fg = "{t["fg"]}",\n'
+        f'  fg_muted = "{t["fg_muted"]}",\n'
+        "}\n"
+    )
+
+
+def write_tmux(t: dict) -> None:
+    p, s, bg, card, fg, muted = (
+        t["primary"],
+        t["secondary"],
+        t["bg_deep"],
+        t["bg_card"],
+        t["fg"],
+        t["fg_muted"],
+    )
+    tmux_dir = CFG / "tmux"
+    tmux_dir.mkdir(parents=True, exist_ok=True)
+    (tmux_dir / "theme.conf").write_text(
+        f'set -g status-style "bg={bg},fg={fg}"\n'
+        f'set -g status-left "#[bg={p},fg={bg},bold]  #S #[bg={bg},fg={p}] "\n'
+        f'set -g status-right "#[fg={card}]#[bg={card},fg={s}] %H:%M "\n'
+        f'set -g window-status-format "#[fg={muted},bg={bg}] #I:#W "\n'
+        f'set -g window-status-current-format "#[bg={card},fg={p},bold] #I:#W "\n'
+        f'set -g pane-border-style "fg={card}"\n'
+        f'set -g pane-active-border-style "fg={p}"\n'
+        f'set -g message-style "bg={card},fg={p},bold"\n'
+    )
+
+
+def write_yazi(t: dict) -> None:
+    p, s, bg, card, fg, muted = (
+        t["primary"],
+        t["secondary"],
+        t["bg_deep"],
+        t["bg_card"],
+        t["fg"],
+        t["fg_muted"],
+    )
+    yazi_dir = CFG / "yazi"
+    yazi_dir.mkdir(parents=True, exist_ok=True)
+    (yazi_dir / "theme.toml").write_text(
+        f"""[mgr]
+cwd = {{ fg = "{s}", bold = true }}
+hovered = {{ fg = "{bg}", bg = "{p}", bold = true }}
+preview_hovered = {{ underline = true }}
+find_keyword = {{ fg = "{t["tertiary"]}", bold = true }}
+find_position = {{ fg = "{s}", bg = "reset" }}
+marker_copied = {{ fg = "{t["tertiary"]}", bg = "{t["tertiary"]}" }}
+marker_cut = {{ fg = "#ff4757", bg = "#ff4757" }}
+marker_selected = {{ fg = "{p}", bg = "{p}" }}
+border_symbol = "│"
+border_style = {{ fg = "{card}" }}
+
+[tabs]
+active = {{ fg = "{bg}", bg = "{p}", bold = true }}
+inactive = {{ fg = "{muted}", bg = "{card}" }}
+
+[status]
+overall = {{ fg = "{fg}", bg = "{bg}" }}
+progress_label = {{ fg = "{fg}", bold = true }}
+progress_normal = {{ fg = "{p}", bg = "{card}" }}
+
+[input]
+border = {{ fg = "{p}" }}
+title = {{ fg = "{p}" }}
+value = {{ fg = "{fg}" }}
+
+[select]
+border = {{ fg = "{p}" }}
+active = {{ fg = "{bg}", bg = "{p}", bold = true }}
+inactive = {{ fg = "{fg}" }}
+"""
+    )
+
+
+def write_btop_matugen_theme(t: dict) -> None:
+    themes_dir = CFG / "btop/themes"
+    themes_dir.mkdir(parents=True, exist_ok=True)
+    p, s, ter = t["primary"], t["secondary"], t["tertiary"]
+    bg, card, fg, muted = t["bg_deep"], t["bg_card"], t["fg"], t["fg_muted"]
+    (themes_dir / "tyme-matugen.theme").write_text(
+        f'''# Tyme Matugen dynamic theme for btop
+
+theme[main_bg]="{bg}"
+theme[main_fg]="{fg}"
+theme[title]="{fg}"
+theme[hi_fg]="{p}"
+theme[selected_bg]="{p}"
+theme[selected_fg]="{bg}"
+theme[inactive_fg]="{muted}"
+theme[graph_text]="{muted}"
+theme[meter_bg]="{card}"
+theme[proc_misc]="{s}"
+
+theme[cpu_box]="{p}"
+theme[mem_box]="{s}"
+theme[net_box]="{ter}"
+theme[proc_box]="{p}"
+theme[div_line]="{card}"
+
+theme[temp_start]="#2ed573"
+theme[temp_mid]="#ffa502"
+theme[temp_end]="#ff4757"
+
+theme[cpu_start]="{p}"
+theme[cpu_mid]="{s}"
+theme[cpu_end]="{ter}"
+
+theme[free_start]="#2ed573"
+theme[free_mid]="{p}"
+theme[free_end]="{s}"
+
+theme[cached_start]="{ter}"
+theme[cached_mid]="{s}"
+theme[cached_end]="{p}"
+
+theme[available_start]="#2ed573"
+theme[available_mid]="{ter}"
+theme[available_end]="{p}"
+
+theme[used_start]="{p}"
+theme[used_mid]="#ffa502"
+theme[used_end]="#ff4757"
+
+theme[download_start]="{p}"
+theme[download_mid]="{s}"
+theme[download_end]="{ter}"
+
+theme[upload_start]="{ter}"
+theme[upload_mid]="{s}"
+theme[upload_end]="{p}"
+
+theme[process_start]="{s}"
+theme[process_mid]="{p}"
+theme[process_end]="{ter}"
+'''
+    )
+
+
+def update_btop(t: dict) -> None:
+    if t["btop_theme"] == "tyme-matugen":
+        write_btop_matugen_theme(t)
+    btop = CFG / "btop/btop.conf"
+    if not btop.exists():
+        return
+    txt = re.sub(
+        r'^color_theme\s*=\s*"[^"]*"',
+        f'color_theme = "{t["btop_theme"]}"',
+        btop.read_text(),
+        flags=re.M,
+    )
+    btop.write_text(txt)
+
+
+def run_quiet(cmd: list[str]) -> None:
+    subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+
+
+def signal_live_wrappers() -> None:
+    pid_dir = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "tyme-live-run"
+    if not pid_dir.is_dir():
+        return
+    for entry in pid_dir.iterdir():
+        try:
+            pid = int(entry.read_text().strip())
+            os.kill(pid, signal.SIGUSR1)
+        except (OSError, ValueError):
+            entry.unlink(missing_ok=True)
+
+
+def reload_live(t: dict, wallpaper_path: str | None) -> None:
+    run_quiet(["hyprctl", "reload"])
+    if wallpaper_path:
+        if subprocess.run(["pgrep", "-x", "hyprpaper"], stdout=subprocess.DEVNULL).returncode == 0:
+            for mon in active_monitors():
+                run_quiet(["hyprctl", "hyprpaper", "wallpaper", f"{mon},{wallpaper_path},cover"])
+        else:
+            run_quiet(["hyprctl", "dispatch", 'hl.dsp.exec_cmd("hyprpaper -c /home/tyme/.config/hypr/hyprpaper.conf")'])
+    run_quiet(["pkill", "-USR1", "-x", "kitty"])
+    signal_live_wrappers()
+    run_quiet(["makoctl", "reload"])
+    run_quiet(["eww", "reload"])
+    cur_drum = Path("/tmp/tyme-drumcat/current_dir")
+    if cur_drum.exists():
+        run_quiet(["eww", "update", f"drumcat_frame={cur_drum.read_text().strip()}/idle.svg"])
+    run_quiet(["/home/tyme/.local/bin/tyme-sfx", "theme"])
+    if subprocess.run(["pgrep", "-x", "tmux"], stdout=subprocess.DEVNULL).returncode == 0:
+        run_quiet(["tmux", "source-file", str(CFG / "tmux/theme.conf")])
+    if subprocess.run(["pgrep", "-x", "waybar"], stdout=subprocess.DEVNULL).returncode == 0:
+        # Waybar reloads CSS in-place via reload_style_on_change without flashing; RTMIN+8 refreshes custom/theme-toggle.
+        run_quiet(["pkill", "-RTMIN+8", "-x", "waybar"])
+    else:
+        run_quiet(["hyprctl", "dispatch", 'hl.dsp.exec_cmd("waybar >/tmp/waybar-top.log 2>&1")'])
+        run_quiet([
+            "hyprctl",
+            "dispatch",
+            'hl.dsp.exec_cmd("waybar -c /home/tyme/.config/waybar/sidebar.jsonc -s /home/tyme/.config/waybar/sidebar.css >/tmp/waybar-side.log 2>&1")',
+        ])
+    msg = f"Active rice: {t['name']} ({t['primary']})"
+    if not wallpaper_path:
+        msg += f" — add {Path(t['wallpaper']).name} to ~/.config/hypr/images/"
+    run_quiet(["notify-send", "Theme Switched", msg, "-t", "2500"])
+
+
+def current_theme() -> str:
+    env_file = SHARE / "tyme-theme.env"
+    if env_file.exists():
+        m = re.search(r'^TYME_THEME="([^"]+)"', env_file.read_text(), flags=re.M)
+        if m and (m.group(1) in THEMES or m.group(1) == "wall"):
+            return m.group(1)
+    return "blue"
+
+
+def print_status_json() -> None:
+    cur = current_theme()
+    slots = []
+    for key in THEME_ORDER:
+        color = THEMES[key]["primary"]
+        if key == cur:
+            slots.append(f"<span color='{color}'></span>")
+        else:
+            slots.append(f"<span color='{color}' alpha='45%'>•</span>")
+
+    if cur == "wall":
+        mat_file = SHARE / "tyme-matugen.json"
+        if mat_file.exists():
+            t = json.loads(mat_file.read_text())
+            slots.append(f"<span color='{t['primary']}'>󰸉</span>")
+        else:
+            t = THEMES["blue"]
+        idx = -1
+        nxt = THEMES[THEME_ORDER[0]]["name"]
+    else:
+        t = THEMES[cur]
+        idx = THEME_ORDER.index(cur)
+        nxt = THEMES[THEME_ORDER[(idx + 1) % len(THEME_ORDER)]]["name"]
+
+    label = "Auto" if idx < 0 else f"{idx + 1}/{len(THEME_ORDER)}"
+    payload = {
+        "text": " ".join(slots),
+        "class": cur,
+        "tooltip": f"Theme: {t['name']} ({label}) • Left: {nxt} • Middle: Menu",
+    }
+    print(json.dumps(payload), flush=True)
+
+
+def pick_menu() -> str | None:
+    cur = current_theme()
+    lines = []
+    for key in THEME_ORDER:
+        t = THEMES[key]
+        mark = "󰄬 " if key == cur else "  "
+        lines.append(f"{mark}{key:<7} • {t['name']}")
+    mark = "󰄬 " if cur == "wall" else "  "
+    lines.append(f"{mark}{'wall':<7} • Matugen (Current Wallpaper)")
+    res = subprocess.run(
+        [
+            "rofi",
+            "-dmenu",
+            "-i",
+            "-p",
+            " Theme",
+            "-theme-str",
+            "window { location: northeast; anchor: northeast; x-offset: -12px; y-offset: 52px; width: 320px; } listview { lines: 5; }",
+        ],
+        input="\n".join(lines),
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if res.returncode != 0 or not res.stdout.strip():
+        return None
+    chosen = res.stdout.strip().lstrip("󰄬 ").split()[0]
+    return chosen if (chosen in THEMES or chosen == "wall") else None
+
+
+def main() -> int:
+    usage = "Usage: tyme-theme <blue|red|green|purple|wall [img]|toggle|next|prev|menu|status>"
+    if len(sys.argv) < 2 or len(sys.argv) > 3:
+        print(usage, file=sys.stderr)
+        return 1
+
+    arg = sys.argv[1]
+    wall_arg = sys.argv[2] if len(sys.argv) == 3 else None
+
+    if arg == "status":
+        print_status_json()
+        return 0
+    if arg in ("toggle", "next", "prev"):
+        cur = current_theme()
+        idx = THEME_ORDER.index(cur) if cur in THEME_ORDER else -1
+        step = -1 if arg == "prev" else 1
+        arg = THEME_ORDER[(idx + step) % len(THEME_ORDER)]
+    elif arg == "menu":
+        picked = pick_menu()
+        if not picked:
+            return 0
+        arg = picked
+
+    if arg == "wall":
+        t = build_matugen_theme(wall_arg)
+    elif arg in THEMES:
+        t = THEMES[arg]
+    else:
+        print(usage, file=sys.stderr)
+        return 1
+
+    wp = resolve_wallpaper(t)
+    write_bash_env(arg, t)
+    write_hypr_general(t)
+    write_hyprpaper(wp)
+    update_hyprlock(t, wp)
+    write_waybar(t)
+    write_kitty(t)
+    write_rofi(t)
+    write_mako_dunst(t)
+    write_fastfetch(t)
+    write_cava(t)
+    write_eww(arg, t)
+    write_gtk(t)
+    write_qt6ct(t)
+    write_nvim(t)
+    write_tmux(t)
+    write_yazi(t)
+    update_btop(t)
+    reload_live(t, wp)
+    print(f"Applied {t['name']} ({t['primary']})")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,91 @@
+* {
+    border: none;
+    border-radius: 0;
+    font-family: "JetBrainsMono Nerd Font", "Noto Sans", sans-serif;
+    font-weight: 700;
+    min-height: 0;
+    min-width: 0;
+}
+
+window#waybar.sidebar {
+    background-color: rgba(11, 16, 26, 0.80);
+    border: 1.5px solid rgba(30, 144, 255, 0.55);
+    border-radius: 999px;
+}
+
+#custom-launcher,
+#custom-term,
+#custom-files,
+#custom-browser,
+#custom-nvim,
+#custom-wallpaper,
+#custom-wifi,
+#custom-lock,
+#custom-power {
+    font-size: 20px;
+    background-color: rgba(20, 27, 42, 0.90);
+    color: #e6edf3;
+    border: 1px solid rgba(88, 166, 255, 0.30);
+    border-radius: 999px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0;
+    margin: 3px 6px;
+    transition: all 0.2s ease;
+}
+
+#custom-launcher {
+    background-color: #1e90ff;
+    color: #0b0f17;
+    border-color: #58a6ff;
+    margin-top: 8px;
+}
+
+#custom-launcher:hover,
+#custom-term:hover,
+#custom-files:hover,
+#custom-browser:hover,
+#custom-nvim:hover,
+#custom-wallpaper:hover,
+#custom-wifi:hover,
+#custom-lock:hover {
+    background-color: #1e90ff;
+    color: #0b0f17;
+    border-color: #58a6ff;
+}
+
+#custom-power {
+    color: #ff6b81;
+    border-color: rgba(255, 71, 87, 0.55);
+    margin-bottom: 8px;
+}
+
+#custom-power:hover {
+    background-color: #ff4757;
+    color: #0b0f17;
+    border-color: #ff4757;
+}
+
+#taskbar {
+    background-color: rgba(20, 27, 42, 0.90);
+    border: 1px solid rgba(88, 166, 255, 0.30);
+    border-radius: 999px;
+    padding: 6px 0;
+    margin: 3px 6px;
+}
+
+#taskbar button {
+    border-radius: 999px;
+    padding: 5px;
+    margin: 2px 5px;
+    transition: all 0.2s ease;
+}
+
+#taskbar button.active {
+    background-color: rgba(30, 144, 255, 0.32);
+    border: 1px solid #1e90ff;
+}
+
+#taskbar button:hover {
+    background-color: rgba(30, 144, 255, 0.18);
+}

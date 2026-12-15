@@ -1,0 +1,38 @@
+{
+  "name": "Matugen (black_hole)",
+  "primary": "#9ccbfb",
+  "primary_rgb": "156, 203, 251",
+  "primary_hex": "9ccbfb",
+  "secondary": "#b9c8da",
+  "secondary_rgb": "185, 200, 218",
+  "secondary_hex": "b9c8da",
+  "tertiary": "#d4bee6",
+  "tertiary_hex": "d4bee6",
+  "bg_deep": "#101418",
+  "bg_deep_rgb": "16, 20, 24",
+  "bg_card": "#1c2024",
+  "bg_card_rgb": "28, 32, 36",
+  "bg_mako": "#101418e6",
+  "fg": "#e0e2e8",
+  "fg_muted": "#c2c7cf",
+  "cava_grad": [
+    "#4f667e",
+    "#b9c8da",
+    "#9ccbfb",
+    "#d4bee6"
+  ],
+  "btop_theme": "tyme-matugen",
+  "bash_grad": [
+    "156;203;251",
+    "117;152;187",
+    "83;108;133",
+    "55;71;88",
+    "22;26;30"
+  ],
+  "cmatrix_color": "blue",
+  "tty_clock_color": "4",
+  "power_color": "#ff6b81",
+  "power_border": "rgba(255, 71, 87, 0.55)",
+  "power_hover": "#ff4757",
+  "wallpaper": "/home/tyme/.config/hypr/images/black_hole.jpg"
+}

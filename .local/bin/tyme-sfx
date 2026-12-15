@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Instant CLI trigger for tyme-sfx-daemon."""
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+
+UID = os.getuid()
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{UID}"))
+SOCK_PATH = RUNTIME / "tyme-sfx.sock"
+MUTE_FILE = RUNTIME / "tyme-sfx.muted"
+STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
+STATE_VOL = STATE_DIR / "tyme-sfx-volume"
+STATE_PROFILE = STATE_DIR / "tyme-sfx-profile"
+
+PROFILES = ("creamy", "clicky", "thocky", "poppy")
+PROFILE_LABELS = {
+    "creamy": "Creamy",
+    "clicky": "Clicky",
+    "thocky": "Thocky",
+    "poppy": "Poppy",
+}
+
+
+def send_cmd(msg: str) -> None:
+    if SOCK_PATH.exists():
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+                s.sendto(msg.encode("utf-8"), str(SOCK_PATH))
+        except Exception:
+            pass
+
+
+def read_volume() -> int:
+    try:
+        return max(0, min(100, int(round(float(STATE_VOL.read_text().strip())))))
+    except Exception:
+        return 100
+
+
+def write_volume(raw: str) -> int:
+    val = max(0, min(100, int(round(float(raw)))))
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    STATE_VOL.write_text(f"{val}\n")
+    send_cmd(f"vol:{val}")
+    return val
+
+
+def read_profile() -> str:
+    try:
+        prof = STATE_PROFILE.read_text().strip().lower()
+        return prof if prof in PROFILES else "creamy"
+    except Exception:
+        return "creamy"
+
+
+def profile_payload(prof: str | None = None) -> dict:
+    cur = prof if prof in PROFILES else read_profile()
+    idx = PROFILES.index(cur)
+    nxt = PROFILES[(idx + 1) % len(PROFILES)]
+    prv = PROFILES[(idx - 1) % len(PROFILES)]
+    dots = " ".join("" if p == cur else "•" for p in PROFILES)
+    return {
+        "key": cur,
+        "name": PROFILE_LABELS[cur],
+        "index": idx,
+        "count": len(PROFILES),
+        "next": PROFILE_LABELS[nxt],
+        "prev": PROFILE_LABELS[prv],
+        "dots": dots,
+        "text": f"{PROFILE_LABELS[cur]}  {dots}",
+        "tooltip": (
+            f"Action SFX: {PROFILE_LABELS[cur]} ({idx + 1}/{len(PROFILES)})"
+            f" • Left: {PROFILE_LABELS[nxt]} • Right: {PROFILE_LABELS[prv]} • Middle: Menu"
+        ),
+    }
+
+
+def write_profile(raw: str, preview: bool = True) -> str:
+    prof = raw.strip().lower()
+    if prof not in PROFILES:
+        raise ValueError(f"Unknown profile: {raw}")
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    STATE_PROFILE.write_text(f"{prof}\n")
+    send_cmd(f"profile_preview:{prof}" if preview else f"profile:{prof}")
+    payload_str = json.dumps(profile_payload(prof))
+    subprocess.run(
+        ["eww", "update", f"sfx_profile={payload_str}"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        check=False,
+    )
+    return prof
+
+
+def pick_profile_menu() -> str | None:
+    cur = read_profile()
+    lines = []
+    for p in PROFILES:
+        mark = "󰄬 " if p == cur else "  "
+        lines.append(f"{mark}{p:<7} • {PROFILE_LABELS[p]}")
+    res = subprocess.run(
+        [
+            "rofi",
+            "-dmenu",
+            "-i",
+            "-p",
+            "󰌌 Action SFX",
+            "-theme-str",
+            "window { location: northeast; anchor: northeast; x-offset: -12px; y-offset: 52px; width: 300px; } listview { lines: 4; }",
+        ],
+        input="\n".join(lines),
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if res.returncode != 0 or not res.stdout.strip():
+        return None
+    chosen = res.stdout.strip().lstrip("󰄬 ").split()[0].lower()
+    return chosen if chosen in PROFILES else None
+
+
+arg = sys.argv[1] if len(sys.argv) > 1 else "ui_click"
+if arg == "toggle":
+    if MUTE_FILE.exists():
+        MUTE_FILE.unlink()
+        print("SFX: ON")
+    else:
+        MUTE_FILE.write_text("1")
+        print("SFX: OFF")
+    raise SystemExit(0)
+if arg == "status":
+    print("OFF" if MUTE_FILE.exists() else "ON")
+    raise SystemExit(0)
+if arg == "is-muted":
+    print("true" if MUTE_FILE.exists() else "false")
+    raise SystemExit(0)
+if arg == "get-volume" or (arg == "volume" and len(sys.argv) < 3):
+    print(read_volume())
+    raise SystemExit(0)
+if arg in ("set-volume", "volume") and len(sys.argv) >= 3:
+    try:
+        print(write_volume(sys.argv[2]))
+    except ValueError:
+        print(read_volume())
+        raise SystemExit(1)
+    raise SystemExit(0)
+if arg == "get-profile":
+    print(read_profile())
+    raise SystemExit(0)
+if arg == "profile":
+    rest = [a for a in sys.argv[2:] if a != "--json"]
+    as_json = "--json" in sys.argv[2:]
+    sub = rest[0].lower() if rest else "get"
+    if sub in ("get", ""):
+        prof = read_profile()
+        print(json.dumps(profile_payload(prof)) if as_json else prof)
+        raise SystemExit(0)
+    if sub == "status":
+        print(json.dumps(profile_payload()), flush=True)
+        raise SystemExit(0)
+    if sub in ("next", "prev", "toggle"):
+        cur = read_profile()
+        idx = PROFILES.index(cur)
+        step = -1 if sub == "prev" else 1
+        prof = write_profile(PROFILES[(idx + step) % len(PROFILES)])
+        print(json.dumps(profile_payload(prof)) if as_json else prof)
+        raise SystemExit(0)
+    if sub == "menu":
+        picked = pick_profile_menu()
+        if picked:
+            prof = write_profile(picked)
+            print(json.dumps(profile_payload(prof)) if as_json else prof)
+        raise SystemExit(0)
+    target = rest[1] if sub == "set" and len(rest) >= 2 else sub
+    try:
+        prof = write_profile(target)
+        print(json.dumps(profile_payload(prof)) if as_json else prof)
+        raise SystemExit(0)
+    except ValueError as e:
+        print(str(e), file=sys.stderr)
+        raise SystemExit(1)
+
+send_cmd(arg)

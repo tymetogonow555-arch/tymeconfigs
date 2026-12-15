@@ -1,0 +1,7 @@
+[mgr]
+ratio = [1, 4, 3]
+sort_by = "natural"
+sort_dir_first = true
+linemode = "size"
+show_hidden = false
+mouse_events = ["click", "scroll"]

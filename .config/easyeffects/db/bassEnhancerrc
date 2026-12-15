@@ -1,0 +1,16 @@
+[sie][BassEnhancer#0]
+bypass=true
+inputGain=36
+outputGain=10
+
+[sie][BassEnhancer#1]
+inputGain=36
+outputGain=10
+
+[soe][BassEnhancer#0]
+inputGain=10
+outputGain=10
+
+[soe][BassEnhancer#1]
+inputGain=36
+outputGain=36

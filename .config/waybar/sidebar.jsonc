@@ -1,0 +1,90 @@
+{
+    "name": "sidebar",
+    "layer": "top",
+    "position": "left",
+    "reload_style_on_change": true,
+    "width": 66,
+    "margin-top": 8,
+    "margin-bottom": 10,
+    "margin-left": 12,
+    "spacing": 6,
+    "modules-left": [
+        "custom/launcher",
+        "custom/term",
+        "custom/files",
+        "custom/browser",
+        "custom/nvim"
+    ],
+    "modules-center": [
+        "wlr/taskbar"
+    ],
+    "modules-right": [
+        "custom/wallpaper",
+        "custom/wifi",
+        "custom/lock",
+        "custom/power"
+    ],
+    "custom/launcher": {
+        "format": "󰣇",
+        "align": 0.5,
+        "tooltip-format": "App Launcher",
+        "on-click": "pkill -x rofi || rofi -show drun"
+    },
+    "custom/term": {
+        "format": "",
+        "align": 0.5,
+        "tooltip-format": "Kitty Terminal",
+        "on-click": "kitty"
+    },
+    "custom/files": {
+        "format": "",
+        "align": 0.5,
+        "tooltip-format": "File Manager",
+        "on-click": "/usr/bin/thunar"
+    },
+    "custom/browser": {
+        "format": "",
+        "align": 0.5,
+        "tooltip-format": "Google Chrome",
+        "on-click": "google-chrome-stable"
+    },
+    "custom/nvim": {
+        "format": "",
+        "align": 0.5,
+        "tooltip-format": "Neovim",
+        "on-click": "kitty -e nvim"
+    },
+    "wlr/taskbar": {
+        "format": "{icon}",
+        "icon-size": 24,
+        "tooltip-format": "{title}",
+        "on-click": "activate",
+        "on-click-middle": "close"
+    },
+    "custom/wifi": {
+        "format": "",
+        "align": 0.5,
+        "tooltip-format": "Wi-Fi Menu",
+        "on-click": "~/.config/waybar/scripts/wifi-menu.sh"
+    },
+    "custom/lock": {
+        "format": "",
+        "align": 0.5,
+        "tooltip-format": "Lock Screen",
+        "on-click": "hyprlock"
+    },
+    "custom/power": {
+        "format": "",
+        "align": 0.5,
+        "tooltip-format": "Power Menu",
+        "on-click": "printf '  Lock\\n󰒲  Suspend\\n  Reboot\\n  Shutdown' | rofi -dmenu -p ' ' -theme-str 'window { location: southwest; anchor: southwest; x-offset: 86px; y-offset: -12px; width: 220px; } listview { lines: 4; }' | awk '{print $2}' | xargs -I{} sh -c 'case {} in Lock) hyprlock;; Suspend) systemctl suspend;; Reboot) systemctl reboot;; Shutdown) systemctl poweroff;; esac'"
+    },
+    "custom/wallpaper": {
+        "format": "󰸉",
+        "align": 0.5,
+        "tooltip-format": "Wallpaper (Left: Pick | Right: Next | Middle: Random)",
+        "on-click": "pkill -x rofi || tyme-wall",
+        "on-click-right": "tyme-wall --next",
+        "on-click-middle": "tyme-wall --random"
+    }
+}

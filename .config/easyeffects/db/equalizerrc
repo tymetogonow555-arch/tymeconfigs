@@ -1,0 +1,7 @@
+[sie][Equalizer#0]
+bypass=true
+inputGain=36
+
+[soe][Equalizer#0]
+inputGain=36
+outputGain=36

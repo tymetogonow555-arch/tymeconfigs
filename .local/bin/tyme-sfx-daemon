@@ -1,0 +1,1074 @@
+#!/usr/bin/env python3
+"""Low-latency creamy-clack keyboard, mouse, Hyprland & Hyprlock SFX daemon."""
+
+import ctypes
+import fcntl
+import json
+import os
+from pathlib import Path
+import random
+import selectors
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+import evdev
+from evdev import ecodes
+import numpy as np
+
+SR = 44100
+CHUNK = 441  # 10ms frames
+UID = os.getuid()
+RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{UID}"))
+SOCK_PATH = RUNTIME / "tyme-sfx.sock"
+LOCK_PATH = RUNTIME / "tyme-sfx-daemon.lock"
+STATE_MUTE = RUNTIME / "tyme-sfx.muted"
+STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
+STATE_VOL = STATE_DIR / "tyme-sfx-volume"
+STATE_PROFILE = STATE_DIR / "tyme-sfx-profile"
+
+PROFILES = ("creamy", "clicky", "thocky", "poppy")
+VIRTUAL_SINKS = {"desktop_audio", "virt_mic"}
+
+
+def load_volume() -> int:
+    try:
+        return max(0, min(100, int(round(float(STATE_VOL.read_text().strip())))))
+    except Exception:
+        return 100
+
+
+def load_profile() -> str:
+    try:
+        prof = STATE_PROFILE.read_text().strip().lower()
+        return prof if prof in PROFILES else "creamy"
+    except Exception:
+        return "creamy"
+
+
+# --- PulseAudio Simple ctypes bindings ---
+class PA_SampleSpec(ctypes.Structure):
+    _fields_ = [("format", ctypes.c_int), ("rate", ctypes.c_uint32), ("channels", ctypes.c_uint8)]
+
+
+class PA_BufferAttr(ctypes.Structure):
+    _fields_ = [
+        ("maxlength", ctypes.c_uint32),
+        ("tlength", ctypes.c_uint32),
+        ("prebuf", ctypes.c_uint32),
+        ("minreq", ctypes.c_uint32),
+        ("fragsize", ctypes.c_uint32),
+    ]
+
+
+_pa = ctypes.CDLL("libpulse-simple.so.0")
+_pa.pa_simple_new.restype = ctypes.c_void_p
+_pa.pa_simple_new.argtypes = [
+    ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p,
+    ctypes.POINTER(PA_SampleSpec), ctypes.c_void_p, ctypes.POINTER(PA_BufferAttr),
+    ctypes.POINTER(ctypes.c_int),
+]
+_pa.pa_simple_write.restype = ctypes.c_int
+_pa.pa_simple_write.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_int)]
+_pa.pa_simple_drain.restype = ctypes.c_int
+_pa.pa_simple_drain.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int)]
+_pa.pa_simple_free.argtypes = [ctypes.c_void_p]
+
+
+def bandpass_noise(n: int, low_hz: float, high_hz: float, seed: int) -> np.ndarray:
+    rng = np.random.default_rng(seed)
+    noise = rng.standard_normal(n).astype(np.float32)
+    spec = np.fft.rfft(noise)
+    freqs = np.fft.rfftfreq(n, 1.0 / SR)
+    # Smooth raised-cosine bandpass
+    mask = np.zeros_like(freqs, dtype=np.float32)
+    in_band = (freqs >= low_hz) & (freqs <= high_hz)
+    center = 0.5 * (low_hz + high_hz)
+    half = max(1.0, 0.5 * (high_hz - low_hz))
+    mask[in_band] = 0.5 * (1.0 + np.cos(np.pi * (freqs[in_band] - center) / half))
+    out = np.fft.irfft(spec * mask, n=n).astype(np.float32)
+    mx = np.max(np.abs(out)) + 1e-6
+    return out / mx
+
+
+def to_stereo(mono: np.ndarray, pan: float = 0.0, gain: float = 1.0) -> np.ndarray:
+    # pan in [-1, 1]
+    l_gain = gain * np.sqrt(0.5 * (1.0 - pan))
+    r_gain = gain * np.sqrt(0.5 * (1.0 + pan))
+    st = np.empty((len(mono), 2), dtype=np.float32)
+    st[:, 0] = mono * l_gain
+    st[:, 1] = mono * r_gain
+    return st
+
+
+def synth_creamy_key(pitch_mul: float, body_hz: float, end_hz: float, snap_hz: float, dur: float, gain: float, seed: int, pan: float = 0.0) -> np.ndarray:
+    n = int(SR * dur)
+    t = np.arange(n, dtype=np.float32) / SR
+    # Smooth pitch drop for housing thock
+    f_inst = end_hz + (body_hz * pitch_mul - end_hz) * np.exp(-t * 145.0)
+    phase = 2.0 * np.pi * np.cumsum(f_inst) / SR
+    thock = np.tanh(1.8 * np.sin(phase)) * np.exp(-t * 95.0)
+    # Warm cavity formant
+    cavity = 0.42 * np.sin(2.0 * np.pi * (body_hz * 1.75 * pitch_mul) * t) * np.exp(-t * 150.0)
+    # Creamy PBT snap (warm midrange bandpassed transient)
+    noise = bandpass_noise(n, 850.0 * pitch_mul, 2750.0 * pitch_mul, seed)
+    snap_env = (1.0 - np.exp(-t * 1800.0)) * np.exp(-t * 280.0)
+    pbt_ping = 0.35 * np.sin(2.0 * np.pi * snap_hz * pitch_mul * t) * np.exp(-t * 240.0)
+    mono = 0.62 * thock + 0.32 * cavity + 0.55 * noise * snap_env + pbt_ping
+    # Soft fade-in/out to prevent clicks
+    fade_in = min(20, n // 4)
+    mono[:fade_in] *= np.linspace(0.0, 1.0, fade_in, dtype=np.float32)
+    mono[-80:] *= np.linspace(1.0, 0.0, 80, dtype=np.float32)
+    mono = np.tanh(mono * 1.15)
+    return to_stereo(mono, pan=pan, gain=gain)
+
+
+def synth_key_up(seed: int, pan: float = 0.0) -> np.ndarray:
+    n = int(SR * 0.024)
+    t = np.arange(n, dtype=np.float32) / SR
+    noise = bandpass_noise(n, 900.0, 2200.0, seed)
+    env = np.exp(-t * 260.0)
+    thump = 0.4 * np.sin(2.0 * np.pi * 220.0 * t) * np.exp(-t * 220.0)
+    mono = (0.55 * noise * env + thump)
+    mono[:12] *= np.linspace(0.0, 1.0, 12, dtype=np.float32)
+    return to_stereo(mono, pan=pan, gain=0.11)
+
+
+def synth_mouse_click(down: bool = True) -> np.ndarray:
+    n = int(SR * (0.022 if down else 0.016))
+    t = np.arange(n, dtype=np.float32) / SR
+    if down:
+        f = 160.0 + 180.0 * np.exp(-t * 320.0)
+        body = np.sin(2.0 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 240.0)
+        snap = bandpass_noise(n, 1500.0, 3600.0, 901) * np.exp(-t * 420.0)
+        mono = 0.55 * body + 0.65 * snap
+        gain = 0.30
+    else:
+        snap = bandpass_noise(n, 1200.0, 2800.0, 902) * np.exp(-t * 480.0)
+        mono = snap
+        gain = 0.10
+    mono[:10] *= np.linspace(0.0, 1.0, 10, dtype=np.float32)
+    return to_stereo(mono, gain=gain)
+
+
+def synth_bar_slide(opening: bool) -> np.ndarray:
+    dur = 0.135 if opening else 0.105
+    n = int(SR * dur)
+    t = np.arange(n, dtype=np.float32) / SR
+    # Smooth airy whoosh + soft marimba chime
+    noise = bandpass_noise(n, 380.0, 1450.0, 401 if opening else 402)
+    whoosh_env = np.sin(np.pi * (t / dur)) ** 1.4
+    if opening:
+        f1, f2 = 440.0, 659.25
+        tone = (
+            0.45 * np.sin(2.0 * np.pi * f1 * t) * np.exp(-t * 24.0)
+            + 0.40 * np.sin(2.0 * np.pi * f2 * np.maximum(0.0, t - 0.028)) * (t >= 0.028) * np.exp(-np.maximum(0.0, t - 0.028) * 24.0)
+        )
+    else:
+        f1, f2 = 587.33, 392.0
+        tone = (
+            0.42 * np.sin(2.0 * np.pi * f1 * t) * np.exp(-t * 28.0)
+            + 0.38 * np.sin(2.0 * np.pi * f2 * np.maximum(0.0, t - 0.024)) * (t >= 0.024) * np.exp(-np.maximum(0.0, t - 0.024) * 28.0)
+        )
+    mono = 0.32 * noise * whoosh_env + 0.65 * tone
+    mono[:40] *= np.linspace(0.0, 1.0, 40, dtype=np.float32)
+    mono[-150:] *= np.linspace(1.0, 0.0, 150, dtype=np.float32)
+    return to_stereo(mono, gain=0.34)
+
+
+def synth_term_open() -> np.ndarray:
+    n = int(SR * 0.095)
+    t = np.arange(n, dtype=np.float32) / SR
+    # Creamy double woody tap + warm sub pop
+    f = 220.0 + 360.0 * (1.0 - np.exp(-t * 45.0))
+    pop = np.sin(2.0 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 36.0)
+    tap1 = bandpass_noise(n, 900.0, 2400.0, 501) * np.exp(-t * 260.0)
+    t2 = np.maximum(0.0, t - 0.026)
+    tap2 = bandpass_noise(n, 1200.0, 2900.0, 502) * (t >= 0.026) * np.exp(-t2 * 260.0)
+    mono = 0.55 * pop + 0.45 * tap1 + 0.38 * tap2
+    mono[:20] *= np.linspace(0.0, 1.0, 20, dtype=np.float32)
+    return to_stereo(mono, gain=0.36)
+
+
+def synth_win_pop(opening: bool) -> np.ndarray:
+    dur = 0.068 if opening else 0.055
+    n = int(SR * dur)
+    t = np.arange(n, dtype=np.float32) / SR
+    f = (340.0 + 280.0 * (t / dur)) if opening else (540.0 - 240.0 * (t / dur))
+    mono = np.sin(2.0 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 48.0)
+    mono += 0.25 * bandpass_noise(n, 900.0, 2000.0, 601 if opening else 602) * np.exp(-t * 220.0)
+    mono[:25] *= np.linspace(0.0, 1.0, 25, dtype=np.float32)
+    return to_stereo(mono, gain=0.26)
+
+
+def synth_workspace() -> np.ndarray:
+    n = int(SR * 0.040)
+    t = np.arange(n, dtype=np.float32) / SR
+    mono = 0.5 * np.sin(2.0 * np.pi * 310.0 * t) * np.exp(-t * 95.0)
+    mono += 0.45 * bandpass_noise(n, 700.0, 1800.0, 701) * np.exp(-t * 160.0)
+    mono[:15] *= np.linspace(0.0, 1.0, 15, dtype=np.float32)
+    return to_stereo(mono, gain=0.20)
+
+
+def synth_chime(notes: list[float], step: float = 0.042, gain: float = 0.30) -> np.ndarray:
+    dur = step * len(notes) + 0.16
+    n = int(SR * dur)
+    t = np.arange(n, dtype=np.float32) / SR
+    mono = np.zeros(n, dtype=np.float32)
+    for i, freq in enumerate(notes):
+        dt = np.maximum(0.0, t - i * step)
+        mask = t >= (i * step)
+        voice = (np.sin(2.0 * np.pi * freq * dt) + 0.22 * np.sin(4.0 * np.pi * freq * dt)) * np.exp(-dt * 20.0)
+        mono += voice * mask
+    mono[:30] *= np.linspace(0.0, 1.0, 30, dtype=np.float32)
+    mono[-200:] *= np.linspace(1.0, 0.0, 200, dtype=np.float32)
+    return to_stereo(mono * 0.55, gain=gain)
+
+
+def synth_ui_click() -> np.ndarray:
+    n = int(SR * 0.032)
+    t = np.arange(n, dtype=np.float32) / SR
+    f = 460.0 + 260.0 * (t / 0.032)
+    mono = 0.65 * np.sin(2.0 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 130.0)
+    mono += 0.40 * bandpass_noise(n, 1100.0, 2600.0, 801) * np.exp(-t * 280.0)
+    mono[:12] *= np.linspace(0.0, 1.0, 12, dtype=np.float32)
+    return to_stereo(mono, gain=0.28)
+
+
+def _fade_edges(mono: np.ndarray, fade_in: int = 20, fade_out: int = 80) -> np.ndarray:
+    fi = min(fade_in, max(1, len(mono) // 4))
+    fo = min(fade_out, max(1, len(mono) // 3))
+    mono[:fi] *= np.linspace(0.0, 1.0, fi, dtype=np.float32)
+    mono[-fo:] *= np.linspace(1.0, 0.0, fo, dtype=np.float32)
+    return mono
+
+
+def synth_clicky_key(pitch_mul: float, dur: float, gain: float, seed: int, pan: float = 0.0) -> np.ndarray:
+    n = int(SR * dur)
+    t = np.arange(n, dtype=np.float32) / SR
+    # Double click-jacket transient + bright metallic click
+    t2 = np.maximum(0.0, t - 0.0045)
+    c1 = bandpass_noise(n, 2400.0 * pitch_mul, 5400.0 * pitch_mul, seed) * np.exp(-t * 620.0)
+    c2 = bandpass_noise(n, 3200.0 * pitch_mul, 6800.0 * pitch_mul, seed + 50) * (t >= 0.0045) * np.exp(-t2 * 520.0)
+    ping = 0.42 * np.sin(2.0 * np.pi * (2850.0 * pitch_mul) * t) * np.exp(-t * 420.0)
+    body = 0.28 * np.sin(2.0 * np.pi * (340.0 * pitch_mul) * t) * np.exp(-t * 190.0)
+    mono = _fade_edges(0.65 * c1 + 0.72 * c2 + ping + body, 10, 60)
+    return to_stereo(np.tanh(mono * 1.1), pan=pan, gain=gain)
+
+
+def synth_thocky_key(pitch_mul: float, body_hz: float, end_hz: float, dur: float, gain: float, seed: int, pan: float = 0.0) -> np.ndarray:
+    n = int(SR * dur)
+    t = np.arange(n, dtype=np.float32) / SR
+    # Deep lubed low-end housing thock with damped highs
+    f_inst = end_hz + (body_hz * pitch_mul - end_hz) * np.exp(-t * 125.0)
+    phase = 2.0 * np.pi * np.cumsum(f_inst) / SR
+    sub = np.tanh(1.6 * np.sin(phase)) * np.exp(-t * 72.0)
+    warm = 0.45 * np.sin(2.0 * np.pi * (body_hz * 1.45 * pitch_mul) * t) * np.exp(-t * 115.0)
+    damp = 0.32 * bandpass_noise(n, 320.0 * pitch_mul, 920.0 * pitch_mul, seed) * np.exp(-t * 210.0)
+    mono = _fade_edges(0.78 * sub + 0.36 * warm + damp, 24, 110)
+    return to_stereo(np.tanh(mono * 1.15), pan=pan, gain=gain)
+
+
+def synth_poppy_key(pitch_mul: float, start_hz: float, end_hz: float, dur: float, gain: float, seed: int, pan: float = 0.0) -> np.ndarray:
+    n = int(SR * dur)
+    t = np.arange(n, dtype=np.float32) / SR
+    # Bouncy marble-pop pitch sweep + crisp PE-foam bubble transient
+    f_inst = end_hz + (start_hz * pitch_mul - end_hz) * np.exp(-t * 210.0)
+    pop = np.sin(2.0 * np.pi * np.cumsum(f_inst) / SR) * np.exp(-t * 110.0)
+    bubble = 0.42 * np.sin(2.0 * np.pi * (start_hz * 1.85 * pitch_mul) * t) * np.exp(-t * 240.0)
+    air = 0.36 * bandpass_noise(n, 1600.0 * pitch_mul, 3300.0 * pitch_mul, seed) * np.exp(-t * 340.0)
+    mono = _fade_edges(0.75 * pop + bubble + air, 14, 70)
+    return to_stereo(np.tanh(mono * 1.1), pan=pan, gain=gain)
+
+
+def synth_profile_key_up(profile: str, seed: int, pan: float = 0.0) -> np.ndarray:
+    if profile == "clicky":
+        n = int(SR * 0.020)
+        t = np.arange(n, dtype=np.float32) / SR
+        snap = bandpass_noise(n, 2600.0, 5600.0, seed) * np.exp(-t * 480.0)
+        ping = 0.35 * np.sin(2.0 * np.pi * 2400.0 * t) * np.exp(-t * 420.0)
+        return to_stereo(_fade_edges(0.65 * snap + ping, 8, 40), pan=pan, gain=0.13)
+    if profile == "thocky":
+        n = int(SR * 0.026)
+        t = np.arange(n, dtype=np.float32) / SR
+        thump = np.sin(2.0 * np.pi * 145.0 * t) * np.exp(-t * 170.0)
+        damp = 0.35 * bandpass_noise(n, 350.0, 900.0, seed) * np.exp(-t * 240.0)
+        return to_stereo(_fade_edges(0.60 * thump + damp, 12, 50), pan=pan, gain=0.10)
+    if profile == "poppy":
+        n = int(SR * 0.022)
+        t = np.arange(n, dtype=np.float32) / SR
+        f = 260.0 + 260.0 * np.exp(-t * 260.0)
+        pop = np.sin(2.0 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 210.0)
+        return to_stereo(_fade_edges(0.75 * pop, 10, 45), pan=pan, gain=0.12)
+    return synth_key_up(seed, pan)
+
+
+def synth_profile_mouse(profile: str, down: bool) -> np.ndarray:
+    if profile == "creamy":
+        return synth_mouse_click(down)
+    n = int(SR * (0.022 if down else 0.016))
+    t = np.arange(n, dtype=np.float32) / SR
+    if profile == "clicky":
+        lo, hi = (2600.0, 6200.0) if down else (2200.0, 4800.0)
+        snap = bandpass_noise(n, lo, hi, 911 if down else 912) * np.exp(-t * 520.0)
+        ping = (0.45 if down else 0.25) * np.sin(2.0 * np.pi * (3100.0 if down else 2400.0) * t) * np.exp(-t * 450.0)
+        return to_stereo(_fade_edges(0.65 * snap + ping, 8, 35), gain=0.28 if down else 0.11)
+    if profile == "thocky":
+        f = (120.0 + 110.0 * np.exp(-t * 240.0)) if down else 140.0
+        body = np.sin(2.0 * np.pi * (np.cumsum(f) / SR if down else f * t)) * np.exp(-t * 180.0)
+        damp = 0.38 * bandpass_noise(n, 450.0, 1200.0, 921 if down else 922) * np.exp(-t * 280.0)
+        return to_stereo(_fade_edges(0.65 * body + damp, 10, 40), gain=0.30 if down else 0.09)
+    # poppy
+    f = (480.0 if down else 360.0) - 220.0 * (1.0 - np.exp(-t * 250.0))
+    pop = np.sin(2.0 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 190.0)
+    snap = 0.35 * bandpass_noise(n, 1500.0, 3200.0, 931 if down else 932) * np.exp(-t * 360.0)
+    return to_stereo(_fade_edges(0.68 * pop + snap, 8, 35), gain=0.28 if down else 0.10)
+
+
+def synth_profile_action(profile: str, kind: str) -> np.ndarray:
+    if profile == "clicky":
+        if kind == "ui_click":
+            n = int(SR * 0.026)
+            t = np.arange(n, dtype=np.float32) / SR
+            c = bandpass_noise(n, 2400.0, 5800.0, 811) * np.exp(-t * 460.0)
+            p = 0.55 * np.sin(2.0 * np.pi * 1760.0 * t) * np.exp(-t * 240.0)
+            return to_stereo(_fade_edges(c + p, 10, 50), gain=0.28)
+        if kind in ("bar_open", "bar_close"):
+            notes = [783.99, 1046.50] if kind == "bar_open" else [987.77, 659.25]
+            return synth_chime(notes, step=0.026, gain=0.28)
+        if kind == "term_open":
+            return synth_chime([659.25, 987.77, 1318.51], step=0.022, gain=0.28)
+        if kind in ("win_open", "win_close"):
+            notes = [880.0, 1174.66] if kind == "win_open" else [1046.50, 783.99]
+            return synth_chime(notes, step=0.022, gain=0.24)
+        if kind == "workspace":
+            n = int(SR * 0.030)
+            t = np.arange(n, dtype=np.float32) / SR
+            return to_stereo(_fade_edges(0.6 * np.sin(2.0 * np.pi * 1320.0 * t) * np.exp(-t * 180.0) + 0.4 * bandpass_noise(n, 2200.0, 5000.0, 711) * np.exp(-t * 340.0), 8, 50), gain=0.22)
+        if kind == "theme":
+            return synth_chime([783.99, 987.77, 1174.66, 1567.98], step=0.030, gain=0.26)
+        if kind == "lock":
+            return synth_chime([880.0, 587.33], step=0.042, gain=0.28)
+        if kind == "unlock":
+            return synth_chime([587.33, 880.0, 1174.66], step=0.034, gain=0.28)
+
+    if profile == "thocky":
+        if kind == "ui_click":
+            n = int(SR * 0.042)
+            t = np.arange(n, dtype=np.float32) / SR
+            f = 190.0 - 90.0 * (1.0 - np.exp(-t * 140.0))
+            mono = 0.78 * np.sin(2.0 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 95.0)
+            mono += 0.28 * bandpass_noise(n, 380.0, 1000.0, 821) * np.exp(-t * 190.0)
+            return to_stereo(_fade_edges(mono, 18, 80), gain=0.34)
+        if kind in ("bar_open", "bar_close"):
+            notes = [220.0, 329.63] if kind == "bar_open" else [293.66, 196.0]
+            return synth_chime(notes, step=0.048, gain=0.34)
+        if kind == "term_open":
+            return synth_chime([196.0, 261.63, 329.63], step=0.040, gain=0.34)
+        if kind in ("win_open", "win_close"):
+            dur = 0.075 if kind == "win_open" else 0.062
+            n = int(SR * dur)
+            t = np.arange(n, dtype=np.float32) / SR
+            f = (160.0 + 130.0 * (t / dur)) if kind == "win_open" else (260.0 - 120.0 * (t / dur))
+            mono = np.sin(2.0 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 44.0)
+            return to_stereo(_fade_edges(mono, 25, 100), gain=0.32)
+        if kind == "workspace":
+            n = int(SR * 0.046)
+            t = np.arange(n, dtype=np.float32) / SR
+            mono = 0.75 * np.sin(2.0 * np.pi * 175.0 * t) * np.exp(-t * 80.0)
+            return to_stereo(_fade_edges(mono, 18, 90), gain=0.28)
+        if kind == "theme":
+            return synth_chime([261.63, 329.63, 392.0, 523.25], step=0.044, gain=0.32)
+        if kind == "lock":
+            return synth_chime([293.66, 196.0], step=0.065, gain=0.34)
+        if kind == "unlock":
+            return synth_chime([196.0, 261.63, 392.0], step=0.048, gain=0.34)
+
+    if profile == "poppy":
+        if kind == "ui_click":
+            n = int(SR * 0.036)
+            t = np.arange(n, dtype=np.float32) / SR
+            f = 340.0 + 480.0 * (1.0 - np.exp(-t * 160.0))
+            mono = 0.75 * np.sin(2.0 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 105.0)
+            mono += 0.28 * bandpass_noise(n, 1400.0, 3000.0, 831) * np.exp(-t * 280.0)
+            return to_stereo(_fade_edges(mono, 12, 60), gain=0.30)
+        if kind in ("bar_open", "bar_close"):
+            dur = 0.11 if kind == "bar_open" else 0.09
+            n = int(SR * dur)
+            t = np.arange(n, dtype=np.float32) / SR
+            f = (320.0 + 520.0 * (t / dur)) if kind == "bar_open" else (760.0 - 440.0 * (t / dur))
+            mono = 0.70 * np.sin(2.0 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 28.0)
+            return to_stereo(_fade_edges(mono, 20, 120), gain=0.32)
+        if kind == "term_open":
+            return synth_chime([440.0, 659.25, 880.0], step=0.028, gain=0.30)
+        if kind in ("win_open", "win_close"):
+            dur = 0.062 if kind == "win_open" else 0.052
+            n = int(SR * dur)
+            t = np.arange(n, dtype=np.float32) / SR
+            f = (380.0 + 440.0 * (t / dur)) if kind == "win_open" else (720.0 - 380.0 * (t / dur))
+            mono = np.sin(2.0 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 52.0)
+            return to_stereo(_fade_edges(mono, 16, 80), gain=0.28)
+        if kind == "workspace":
+            n = int(SR * 0.036)
+            t = np.arange(n, dtype=np.float32) / SR
+            f = 420.0 + 320.0 * (1.0 - np.exp(-t * 180.0))
+            return to_stereo(_fade_edges(np.sin(2.0 * np.pi * np.cumsum(f) / SR) * np.exp(-t * 95.0), 12, 60), gain=0.24)
+        if kind == "theme":
+            return synth_chime([587.33, 739.99, 880.0, 1174.66], step=0.032, gain=0.28)
+        if kind == "lock":
+            return synth_chime([659.25, 440.0], step=0.048, gain=0.30)
+        if kind == "unlock":
+            return synth_chime([440.0, 587.33, 880.0], step=0.036, gain=0.30)
+
+    return synth_ui_click()
+
+
+def build_bank(profile: str = "creamy") -> dict[str, list[np.ndarray]]:
+    bank: dict[str, list[np.ndarray]] = {}
+    if profile == "creamy":
+        bank["key_alpha"] = [
+            synth_creamy_key(
+                pitch_mul=0.95 + 0.018 * i,
+                body_hz=235.0,
+                end_hz=86.0,
+                snap_hz=1620.0,
+                dur=0.056,
+                gain=0.38,
+                seed=100 + i,
+                pan=random.uniform(-0.14, 0.14),
+            )
+            for i in range(8)
+        ]
+        bank["key_space"] = [
+            synth_creamy_key(1.0, 158.0, 62.0, 960.0, 0.072, 0.44, 201, 0.0),
+            synth_creamy_key(0.97, 158.0, 62.0, 960.0, 0.072, 0.44, 202, 0.0),
+        ]
+        bank["key_big"] = [
+            synth_creamy_key(1.0, 198.0, 74.0, 1380.0, 0.062, 0.42, 301, 0.08),
+            synth_creamy_key(0.96, 198.0, 74.0, 1380.0, 0.062, 0.42, 302, 0.08),
+        ]
+        bank["key_mod"] = [
+            synth_creamy_key(0.88, 185.0, 70.0, 1100.0, 0.050, 0.24, 350, 0.0),
+        ]
+        bank["key_up"] = [synth_key_up(360 + i) for i in range(3)]
+        bank["mouse_down"] = [synth_mouse_click(True)]
+        bank["mouse_up"] = [synth_mouse_click(False)]
+        bank["bar_open"] = [synth_bar_slide(True)]
+        bank["bar_close"] = [synth_bar_slide(False)]
+        bank["term_open"] = [synth_term_open()]
+        bank["win_open"] = [synth_win_pop(True)]
+        bank["win_close"] = [synth_win_pop(False)]
+        bank["workspace"] = [synth_workspace()]
+        bank["theme"] = [synth_chime([523.25, 659.25, 783.99, 987.77], step=0.036, gain=0.28)]
+        bank["lock"] = [synth_chime([587.33, 392.0], step=0.055, gain=0.32)]
+        bank["unlock"] = [synth_chime([392.0, 523.25, 783.99], step=0.042, gain=0.32)]
+        bank["ui_click"] = [synth_ui_click()]
+        return bank
+
+    if profile == "clicky":
+        bank["key_alpha"] = [
+            synth_clicky_key(0.94 + 0.020 * i, 0.038, 0.36, 1100 + i, random.uniform(-0.14, 0.14))
+            for i in range(8)
+        ]
+        bank["key_space"] = [
+            synth_clicky_key(0.78, 0.048, 0.42, 1201, 0.0),
+            synth_clicky_key(0.75, 0.048, 0.42, 1202, 0.0),
+        ]
+        bank["key_big"] = [
+            synth_clicky_key(0.88, 0.044, 0.40, 1301, 0.08),
+            synth_clicky_key(0.85, 0.044, 0.40, 1302, 0.08),
+        ]
+        bank["key_mod"] = [synth_clicky_key(0.82, 0.034, 0.24, 1350, 0.0)]
+    elif profile == "thocky":
+        bank["key_alpha"] = [
+            synth_thocky_key(0.95 + 0.016 * i, 155.0, 54.0, 0.068, 0.42, 2100 + i, random.uniform(-0.14, 0.14))
+            for i in range(8)
+        ]
+        bank["key_space"] = [
+            synth_thocky_key(1.0, 112.0, 44.0, 0.085, 0.48, 2201, 0.0),
+            synth_thocky_key(0.97, 112.0, 44.0, 0.085, 0.48, 2202, 0.0),
+        ]
+        bank["key_big"] = [
+            synth_thocky_key(1.0, 136.0, 50.0, 0.074, 0.45, 2301, 0.08),
+            synth_thocky_key(0.96, 136.0, 50.0, 0.074, 0.45, 2302, 0.08),
+        ]
+        bank["key_mod"] = [synth_thocky_key(0.90, 128.0, 48.0, 0.058, 0.26, 2350, 0.0)]
+    else:  # poppy
+        bank["key_alpha"] = [
+            synth_poppy_key(0.94 + 0.020 * i, 520.0, 175.0, 0.050, 0.38, 3100 + i, random.uniform(-0.14, 0.14))
+            for i in range(8)
+        ]
+        bank["key_space"] = [
+            synth_poppy_key(1.0, 360.0, 120.0, 0.064, 0.44, 3201, 0.0),
+            synth_poppy_key(0.96, 360.0, 120.0, 0.064, 0.44, 3202, 0.0),
+        ]
+        bank["key_big"] = [
+            synth_poppy_key(1.0, 440.0, 145.0, 0.056, 0.42, 3301, 0.08),
+            synth_poppy_key(0.96, 440.0, 145.0, 0.056, 0.42, 3302, 0.08),
+        ]
+        bank["key_mod"] = [synth_poppy_key(0.88, 390.0, 135.0, 0.044, 0.24, 3350, 0.0)]
+
+    bank["key_up"] = [synth_profile_key_up(profile, 360 + i) for i in range(3)]
+    bank["mouse_down"] = [synth_profile_mouse(profile, True)]
+    bank["mouse_up"] = [synth_profile_mouse(profile, False)]
+    for act in ("bar_open", "bar_close", "term_open", "win_open", "win_close", "workspace", "theme", "lock", "unlock", "ui_click"):
+        bank[act] = [synth_profile_action(profile, act)]
+    return bank
+
+
+def build_all_banks() -> dict[str, dict[str, list[np.ndarray]]]:
+    return {p: build_bank(p) for p in PROFILES}
+
+
+class SinkRouter:
+    """Keeps desktop apps on a virtual default sink while tyme-sfx outputs directly to hardware."""
+
+    def __init__(self, mixer: "AudioMixer | None" = None):
+        self.mixer = mixer
+        self.hw_sink: str | None = None
+        self.loopback_mod_id: int | None = None
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _pactl_json(*args: str):
+        res = subprocess.run(
+            ["pactl", "-f", "json", *args],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode != 0 or not res.stdout.strip():
+            return None
+        try:
+            return json.loads(res.stdout)
+        except json.JSONDecodeError:
+            return None
+
+    @staticmethod
+    def _pactl(*args: str) -> str:
+        res = subprocess.run(["pactl", *args], capture_output=True, text=True, check=False)
+        return res.stdout.strip()
+
+    @staticmethod
+    def _is_physical_sink(sink: dict) -> bool:
+        name = sink.get("name", "")
+        if not name or name in VIRTUAL_SINKS:
+            return False
+        props = sink.get("properties") or {}
+        if props.get("factory.name") == "support.null-audio-sink":
+            return False
+        return True
+
+    def _pick_hw_sink(self, sinks: list[dict], default_sink: str) -> dict | None:
+        physical = [s for s in sinks if self._is_physical_sink(s)]
+        if not physical:
+            return None
+        # If user or WirePlumber switched default sink to a physical device, follow it.
+        if default_sink and default_sink not in VIRTUAL_SINKS:
+            for s in physical:
+                if s.get("name") == default_sink:
+                    return s
+        if self.hw_sink:
+            for s in physical:
+                if s.get("name") == self.hw_sink:
+                    return s
+
+        def score(s: dict) -> tuple[int, int]:
+            state_rank = 2 if s.get("state") == "RUNNING" else (1 if s.get("state") == "IDLE" else 0)
+            props = s.get("properties") or {}
+            try:
+                prio = int(props.get("priority.session", 0))
+            except (TypeError, ValueError):
+                prio = 0
+            return (state_rank, prio)
+
+        return max(physical, key=score)
+
+    @staticmethod
+    def _avg_volume_pct(sink: dict) -> int:
+        vol = sink.get("volume") or {}
+        pcts = []
+        for ch in vol.values():
+            raw = str(ch.get("value_percent", "")).rstrip("%")
+            try:
+                pcts.append(int(round(float(raw))))
+            except ValueError:
+                pass
+        return max(0, min(150, round(sum(pcts) / len(pcts)))) if pcts else 100
+
+    @staticmethod
+    def _short_modules() -> list[tuple[int, str, str]]:
+        res = subprocess.run(["pactl", "list", "short", "modules"], capture_output=True, text=True, check=False)
+        out: list[tuple[int, str, str]] = []
+        for line in res.stdout.splitlines():
+            parts = line.split("\t", 2)
+            if len(parts) >= 2:
+                try:
+                    idx = int(parts[0].strip())
+                except ValueError:
+                    continue
+                out.append((idx, parts[1].strip(), parts[2].strip() if len(parts) > 2 else ""))
+        return out
+
+    def sync(self) -> str | None:
+        with self._lock:
+            sinks = self._pactl_json("list", "sinks") or []
+            if not sinks:
+                return self.hw_sink
+
+            default_sink = self._pactl("get-default-sink")
+            hw = self._pick_hw_sink(sinks, default_sink)
+            if not hw:
+                return self.hw_sink
+            hw_name = hw["name"]
+            self.hw_sink = hw_name
+
+            has_desktop = any(s.get("name") == "desktop_audio" for s in sinks)
+            if not has_desktop:
+                init_pct = self._avg_volume_pct(hw)
+                init_mute = "1" if hw.get("mute") else "0"
+                self._pactl(
+                    "load-module",
+                    "module-null-sink",
+                    "sink_name=desktop_audio",
+                    "sink_properties=device.description=Desktop_Audio",
+                )
+                self._pactl("set-sink-volume", "desktop_audio", f"{init_pct}%")
+                self._pactl("set-sink-mute", "desktop_audio", init_mute)
+                sinks = self._pactl_json("list", "sinks") or sinks
+
+            if default_sink != "desktop_audio":
+                self._pactl("set-default-sink", "desktop_audio")
+
+            # Ensure physical sink stays unmuted at 100% so desktop volume never scales SFX.
+            if hw.get("mute"):
+                self._pactl("set-sink-mute", hw_name, "0")
+            if self._avg_volume_pct(hw) != 100:
+                self._pactl("set-sink-volume", hw_name, "65536")
+
+            # Ensure single loopback from desktop_audio.monitor -> hw_name.
+            kept_mod_id: int | None = None
+            for mod_idx, mod_name, arg in self._short_modules():
+                if mod_name != "module-loopback":
+                    continue
+                if "source=desktop_audio.monitor" not in arg:
+                    continue
+                if f"sink={hw_name}" in arg and kept_mod_id is None:
+                    kept_mod_id = mod_idx
+                else:
+                    self._pactl("unload-module", str(mod_idx))
+
+            if kept_mod_id is None:
+                out = self._pactl(
+                    "load-module",
+                    "module-loopback",
+                    "source=desktop_audio.monitor",
+                    f"sink={hw_name}",
+                    "latency_msec=10",
+                    "source_dont_move=true",
+                    "sink_dont_move=true",
+                )
+                try:
+                    kept_mod_id = int(out)
+                except ValueError:
+                    kept_mod_id = None
+            self.loopback_mod_id = kept_mod_id
+
+            # Route desktop sink-inputs to desktop_audio, keep tyme-sfx + loopback on hw_name.
+            sinks_by_idx = {s.get("index"): s.get("name") for s in sinks}
+            desktop_idx = next((s.get("index") for s in sinks if s.get("name") == "desktop_audio"), None)
+            hw_idx = hw.get("index")
+            sink_inputs = self._pactl_json("list", "sink-inputs") or []
+            for si in sink_inputs:
+                idx = si.get("index")
+                if idx is None:
+                    continue
+                props = si.get("properties") or {}
+                app_name = props.get("application.name", "")
+                media_name = props.get("media.name", "")
+                owner_mod = str(si.get("owner_module") or "")
+                is_loopback = (
+                    (self.loopback_mod_id is not None and owner_mod == str(self.loopback_mod_id))
+                    or str(props.get("pulse.module.id", "")) == str(self.loopback_mod_id)
+                    or media_name.lower().startswith("loopback")
+                )
+                cur_sink_idx = si.get("sink")
+                if app_name == "tyme-sfx" or is_loopback:
+                    if hw_idx is not None and cur_sink_idx != hw_idx:
+                        self._pactl("move-sink-input", str(idx), hw_name)
+                elif desktop_idx is not None and sinks_by_idx.get(cur_sink_idx) == hw_name:
+                    self._pactl("move-sink-input", str(idx), "desktop_audio")
+
+            if self.mixer is not None:
+                self.mixer.set_target_sink(hw_name)
+            return hw_name
+
+    def watch_loop(self) -> None:
+        while True:
+            try:
+                proc = subprocess.Popen(
+                    ["pactl", "subscribe"],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                )
+                last_sync = 0.0
+                if proc.stdout:
+                    for line in proc.stdout:
+                        if any(k in line for k in ("sink", "sink-input", "server", "card")):
+                            now = time.monotonic()
+                            if now - last_sync >= 0.2:
+                                self.sync()
+                                last_sync = time.monotonic()
+                proc.wait()
+            except Exception:
+                pass
+            time.sleep(2.0)
+            self.sync()
+
+
+class AudioMixer:
+    def __init__(self, banks: dict[str, dict[str, list[np.ndarray]]], target_sink: str | None = None):
+        self.banks = banks
+        self.profile = load_profile()
+        self.target_sink = target_sink
+        self.voices: list[list] = []  # [array, pos]
+        self.volume_pct = load_volume()
+        self.gain = (self.volume_pct / 100.0) ** 1.5
+        self.lock = threading.Lock()
+        self.cond = threading.Condition(self.lock)
+        self.running = True
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def set_volume(self, pct: int) -> None:
+        pct = max(0, min(100, int(pct)))
+        with self.lock:
+            self.volume_pct = pct
+            self.gain = (pct / 100.0) ** 1.5
+
+    def set_profile(self, profile: str) -> None:
+        prof = profile.strip().lower()
+        if prof not in self.banks:
+            return
+        with self.lock:
+            self.profile = prof
+
+    def set_target_sink(self, sink: str | None) -> None:
+        with self.cond:
+            if sink and sink != self.target_sink:
+                self.target_sink = sink
+                self.cond.notify()
+
+    def play(self, name: str) -> None:
+        if STATE_MUTE.exists():
+            return
+        with self.lock:
+            if self.gain <= 0.0:
+                return
+            bank = self.banks.get(self.profile) or self.banks["creamy"]
+            variants = bank.get(name)
+            if not variants:
+                return
+            buf = random.choice(variants)
+        with self.cond:
+            if len(self.voices) >= 16:
+                self.voices.pop(0)
+            self.voices.append([buf, 0])
+            self.cond.notify()
+
+    def _open_stream(self, target_sink: str | None):
+        spec = PA_SampleSpec(3, SR, 2)  # PA_SAMPLE_S16LE
+        # ~20ms buffer for low latency
+        attr = PA_BufferAttr(4096 * 4, 882 * 4, 220 * 4, 220 * 4, 0xFFFFFFFF)
+        err = ctypes.c_int(0)
+        dev = target_sink.encode("utf-8") if target_sink else None
+        return _pa.pa_simple_new(
+            None, b"tyme-sfx", 1, dev, b"tyme-sfx",
+            ctypes.byref(spec), None, ctypes.byref(attr), ctypes.byref(err),
+        )
+
+    def _run(self) -> None:
+        stream = None
+        stream_sink: str | None = None
+        err = ctypes.c_int(0)
+        silence = np.zeros((CHUNK, 2), dtype=np.int16)
+
+        while self.running:
+            with self.cond:
+                while self.running and not self.voices:
+                    self.cond.wait(timeout=0.5)
+                if not self.running:
+                    break
+                desired_sink = self.target_sink
+
+            if stream is not None and stream_sink != desired_sink:
+                _pa.pa_simple_free(stream)
+                stream = None
+
+            if stream is None:
+                stream = self._open_stream(desired_sink)
+                stream_sink = desired_sink
+                if not stream:
+                    time.sleep(0.5)
+                    continue
+
+            idle_chunks = 0
+            while self.running:
+                mix = np.zeros((CHUNK, 2), dtype=np.float32)
+                active = False
+                with self.lock:
+                    gain = self.gain
+                    sink_changed = self.target_sink != stream_sink
+                    kept = []
+                    for v in self.voices:
+                        buf, pos = v
+                        rem = len(buf) - pos
+                        if rem > 0:
+                            take = min(CHUNK, rem)
+                            mix[:take] += buf[pos:pos + take]
+                            v[1] += take
+                            active = True
+                            if v[1] < len(buf):
+                                kept.append(v)
+                    self.voices = kept
+
+                if sink_changed:
+                    _pa.pa_simple_drain(stream, ctypes.byref(err))
+                    _pa.pa_simple_free(stream)
+                    stream = None
+                    break
+
+                if active:
+                    idle_chunks = 0
+                    pcm = (np.tanh(mix) * gain * 32767.0).astype(np.int16)
+                    rc = _pa.pa_simple_write(stream, pcm.ctypes.data, pcm.nbytes, ctypes.byref(err))
+                else:
+                    idle_chunks += 1
+                    rc = _pa.pa_simple_write(stream, silence.ctypes.data, silence.nbytes, ctypes.byref(err))
+                    if idle_chunks >= 25:  # 250ms tail silence, then sleep until next sound
+                        _pa.pa_simple_drain(stream, ctypes.byref(err))
+                        break
+
+                if rc < 0:
+                    _pa.pa_simple_free(stream)
+                    stream = None
+                    time.sleep(0.2)
+                    break
+
+        if stream:
+            _pa.pa_simple_free(stream)
+
+
+BIG_KEYS = {
+    ecodes.KEY_ENTER, ecodes.KEY_KPENTER, ecodes.KEY_BACKSPACE,
+    ecodes.KEY_TAB, ecodes.KEY_ESC, ecodes.KEY_CAPSLOCK,
+}
+MOD_KEYS = {
+    ecodes.KEY_LEFTSHIFT, ecodes.KEY_RIGHTSHIFT,
+    ecodes.KEY_LEFTCTRL, ecodes.KEY_RIGHTCTRL,
+    ecodes.KEY_LEFTALT, ecodes.KEY_RIGHTALT,
+    ecodes.KEY_LEFTMETA, ecodes.KEY_RIGHTMETA,
+}
+MOUSE_BTNS = {ecodes.BTN_LEFT, ecodes.BTN_RIGHT, ecodes.BTN_MIDDLE}
+
+
+def is_wanted_input(dev: evdev.InputDevice) -> str | None:
+    caps = dev.capabilities()
+    keys = set(caps.get(ecodes.EV_KEY, []))
+    if not keys:
+        return None
+    name = (dev.name or "").lower()
+    if "consumer control" in name or "system control" in name or "pc speaker" in name:
+        return None
+    has_kb = ecodes.KEY_A in keys and ecodes.KEY_SPACE in keys
+    has_mouse = ecodes.BTN_LEFT in keys and (ecodes.EV_REL in caps or ecodes.EV_ABS in caps)
+    if has_kb:
+        return "kb"
+    if has_mouse:
+        return "mouse"
+    return None
+
+
+def evdev_loop(mixer: AudioMixer) -> None:
+    sel = selectors.DefaultSelector()
+    open_devs: dict[str, evdev.InputDevice] = {}
+
+    def sync_devices():
+        current = set(evdev.list_devices())
+        for path in list(open_devs.keys()):
+            if path not in current:
+                dev = open_devs.pop(path)
+                try:
+                    sel.unregister(dev)
+                    dev.close()
+                except Exception:
+                    pass
+        for path in current:
+            if path in open_devs:
+                continue
+            try:
+                dev = evdev.InputDevice(path)
+                kind = is_wanted_input(dev)
+                if kind:
+                    open_devs[path] = dev
+                    sel.register(dev, selectors.EVENT_READ, data=kind)
+                else:
+                    dev.close()
+            except Exception:
+                pass
+
+    sync_devices()
+    last_scan = time.monotonic()
+
+    while True:
+        if time.monotonic() - last_scan > 4.0:
+            sync_devices()
+            last_scan = time.monotonic()
+
+        events = sel.select(timeout=1.0)
+        for key, _mask in events:
+            dev = key.fileobj
+            try:
+                for ev in dev.read():
+                    if ev.type != ecodes.EV_KEY:
+                        continue
+                    code, val = ev.code, ev.value
+                    if val == 2:
+                        continue  # ignore auto-repeat
+                    if code in MOUSE_BTNS:
+                        mixer.play("mouse_down" if val == 1 else "mouse_up")
+                    elif val == 1:
+                        if code == ecodes.KEY_SPACE:
+                            mixer.play("key_space")
+                        elif code in BIG_KEYS:
+                            mixer.play("key_big")
+                        elif code in MOD_KEYS:
+                            mixer.play("key_mod")
+                        elif code < 256:
+                            mixer.play("key_alpha")
+                    elif val == 0 and code < 256 and code not in MOD_KEYS:
+                        mixer.play("key_up")
+            except (OSError, IOError):
+                try:
+                    sel.unregister(dev)
+                    open_devs.pop(dev.path, None)
+                    dev.close()
+                except Exception:
+                    pass
+
+
+def hypr_ipc_loop(mixer: AudioMixer) -> None:
+    sig = os.environ.get("HYPRLAND_INSTANCE_SIGNATURE")
+    if not sig:
+        return
+    sock_file = RUNTIME / "hypr" / sig / ".socket2.sock"
+    while True:
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+                s.connect(str(sock_file))
+                buf = ""
+                while True:
+                    chunk = s.recv(4096)
+                    if not chunk:
+                        break
+                    buf += chunk.decode("utf-8", "ignore")
+                    while "\n" in buf:
+                        line, buf = buf.split("\n", 1)
+                        if line.startswith("openwindow>>"):
+                            parts = line[12:].split(",")
+                            cls = (parts[2] if len(parts) > 2 else "").lower()
+                            if cls in ("kitty", "alacritty", "foot", "wezterm"):
+                                mixer.play("term_open")
+                            else:
+                                mixer.play("win_open")
+                        elif line.startswith("closewindow>>"):
+                            mixer.play("win_close")
+                        elif line.startswith("openlayer>>"):
+                            ns = line[11:].strip().lower()
+                            if any(x in ns for x in ("gtk-layer-shell", "rofi", "waybar", "sidebar", "notifications")):
+                                mixer.play("bar_open")
+                        elif line.startswith("closelayer>>"):
+                            ns = line[12:].strip().lower()
+                            if any(x in ns for x in ("gtk-layer-shell", "rofi", "waybar", "sidebar")):
+                                mixer.play("bar_close")
+                        elif line.startswith("workspace>>") or line.startswith("workspacev2>>"):
+                            mixer.play("workspace")
+                        elif line.startswith("lock>>"):
+                            mixer.play("lock")
+                        elif line.startswith("unlock>>"):
+                            mixer.play("unlock")
+        except Exception:
+            time.sleep(1.5)
+
+
+def hyprlock_watch_loop(mixer: AudioMixer) -> None:
+    was_locked = False
+    while True:
+        res = subprocess.run(["pgrep", "-x", "hyprlock"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        locked = res.returncode == 0
+        if locked and not was_locked:
+            mixer.play("lock")
+        elif not locked and was_locked:
+            mixer.play("unlock")
+        was_locked = locked
+        time.sleep(0.25)
+
+
+def cmd_socket_loop(mixer: AudioMixer) -> None:
+    if SOCK_PATH.exists():
+        SOCK_PATH.unlink()
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
+        s.bind(str(SOCK_PATH))
+        os.chmod(SOCK_PATH, 0o600)
+        while True:
+            data, _addr = s.recvfrom(256)
+            msg = data.decode("utf-8", "ignore").strip()
+            if msg.startswith("vol:"):
+                try:
+                    mixer.set_volume(int(round(float(msg[4:]))))
+                except ValueError:
+                    pass
+            elif msg.startswith("profile:"):
+                mixer.set_profile(msg[8:])
+            elif msg.startswith("profile_preview:"):
+                mixer.set_profile(msg[16:])
+                mixer.play("ui_click")
+            elif msg:
+                mixer.play(msg)
+
+
+def main() -> int:
+    lock_fd = os.open(LOCK_PATH, os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return 0
+
+    router = SinkRouter()
+    hw_sink = router.sync()
+    banks = build_all_banks()
+    mixer = AudioMixer(banks, target_sink=hw_sink)
+    router.mixer = mixer
+
+    threading.Thread(target=router.watch_loop, daemon=True).start()
+    threading.Thread(target=hypr_ipc_loop, args=(mixer,), daemon=True).start()
+    threading.Thread(target=hyprlock_watch_loop, args=(mixer,), daemon=True).start()
+    threading.Thread(target=cmd_socket_loop, args=(mixer,), daemon=True).start()
+
+    def cleanup(*_args):
+        mixer.running = False
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, cleanup)
+    signal.signal(signal.SIGINT, cleanup)
+
+    evdev_loop(mixer)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

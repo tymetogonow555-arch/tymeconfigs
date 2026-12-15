@@ -1,0 +1,30 @@
+[mgr]
+cwd = { fg = "#58a6ff", bold = true }
+hovered = { fg = "#0b0f17", bg = "#1e90ff", bold = true }
+preview_hovered = { underline = true }
+find_keyword = { fg = "#00d2ff", bold = true }
+find_position = { fg = "#58a6ff", bg = "reset" }
+marker_copied = { fg = "#00d2ff", bg = "#00d2ff" }
+marker_cut = { fg = "#ff4757", bg = "#ff4757" }
+marker_selected = { fg = "#1e90ff", bg = "#1e90ff" }
+border_symbol = "│"
+border_style = { fg = "#141b2a" }
+
+[tabs]
+active = { fg = "#0b0f17", bg = "#1e90ff", bold = true }
+inactive = { fg = "#7d8590", bg = "#141b2a" }
+
+[status]
+overall = { fg = "#e6edf3", bg = "#0b0f17" }
+progress_label = { fg = "#e6edf3", bold = true }
+progress_normal = { fg = "#1e90ff", bg = "#141b2a" }
+
+[input]
+border = { fg = "#1e90ff" }
+title = { fg = "#1e90ff" }
+value = { fg = "#e6edf3" }
+
+[select]
+border = { fg = "#1e90ff" }
+active = { fg = "#0b0f17", bg = "#1e90ff", bold = true }
+inactive = { fg = "#e6edf3" }

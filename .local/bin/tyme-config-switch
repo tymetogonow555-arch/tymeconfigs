@@ -1,0 +1,339 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="/home/tyme/.local/bin:/usr/local/bin:/usr/bin:$PATH"
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-/home/tyme/.config}"
+export XDG_STATE_HOME="${XDG_STATE_HOME:-/home/tyme/.local/state}"
+
+PROFILES_DIR="/home/tyme/.local/share/config-profiles"
+TYME_V2_ROOT="$PROFILES_DIR/tymeconfig-v2"
+TYME_V2_CFG="$TYME_V2_ROOT/.config"
+TYME_V1_CFG="$PROFILES_DIR/tymeconfigs/.config"
+CAEL_CFG="$PROFILES_DIR/caelestiaconfigs/.config"
+
+STATE_FILE="$XDG_STATE_HOME/tyme-config-profile"
+THEME_V2_JSON="$XDG_STATE_HOME/tyme-theme-v2.json"
+LOCK_FILE="$XDG_RUNTIME_DIR/tyme-config-switch.lock"
+
+QS_V2_SHELL="/home/tyme/.config/tymeconfig/quickshell/shell.qml"
+SHARED_ITEMS=(hypr fish fastfetch btop Thunar nvim gtk-3.0 gtk-4.0)
+CAEL_ONLY_ITEMS=(foot micro starship.toml)
+
+detect_hypr() {
+    if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]] && hyprctl version >/dev/null 2>&1; then
+        return 0
+    fi
+    if [[ -d "$XDG_RUNTIME_DIR/hypr" ]]; then
+        local d sig
+        for d in "$XDG_RUNTIME_DIR/hypr"/*/; do
+            [[ -d "$d" ]] || continue
+            sig="$(basename "$d")"
+            if HYPRLAND_INSTANCE_SIGNATURE="$sig" hyprctl version >/dev/null 2>&1; then
+                export HYPRLAND_INSTANCE_SIGNATURE="$sig"
+                return 0
+            fi
+        done
+    fi
+    return 1
+}
+
+normalize_profile() {
+    case "${1:-}" in
+        v2|tymeconfig-v2|tymeconfig|tymev2)
+            printf 'tymeconfig-v2\n' ;;
+        v1|tyme|tymeconfigs|tymeconfig-v1|tymev1)
+            printf 'tymeconfigs\n' ;;
+        caelestia|caelestiaconfigs|cael)
+            printf 'caelestiaconfigs\n' ;;
+        *)
+            return 1 ;;
+    esac
+}
+
+current_profile() {
+    if [[ -r "$STATE_FILE" ]]; then
+        local p norm
+        p="$(tr -d '[:space:]' < "$STATE_FILE")"
+        if norm="$(normalize_profile "$p" 2>/dev/null)"; then
+            printf '%s\n' "$norm"
+            return 0
+        fi
+    fi
+    local target
+    target="$(readlink -f "$XDG_CONFIG_HOME/hypr" 2>/dev/null || true)"
+    if [[ "$target" == *"caelestiaconfigs"* ]]; then
+        printf 'caelestiaconfigs\n'
+    elif [[ "$target" == *"tymeconfig-v2"* ]]; then
+        printf 'tymeconfig-v2\n'
+    else
+        printf 'tymeconfigs\n'
+    fi
+}
+
+profile_label() {
+    case "$1" in
+        tymeconfig-v2)    printf 'tymeconfig v2\n' ;;
+        tymeconfigs)      printf 'tymeconfig v1\n' ;;
+        caelestiaconfigs) printf 'Caelestia Shell\n' ;;
+    esac
+}
+
+sync_state_json() {
+    local profile="$1"
+    python3 - "$THEME_V2_JSON" "$profile" <<'PY' 2>/dev/null || true
+import json, pathlib, sys
+p = pathlib.Path(sys.argv[1])
+p.parent.mkdir(parents=True, exist_ok=True)
+data = {}
+if p.exists():
+    try:
+        data = json.loads(p.read_text())
+    except Exception:
+        data = {}
+data["activeProfile"] = sys.argv[2]
+p.write_text(json.dumps(data, indent=2) + "\n")
+PY
+}
+
+link_item() {
+    local src="$1"
+    local dst="$2"
+    if [[ ! -e "$src" ]]; then
+        return 0
+    fi
+    if [[ -e "$dst" && ! -L "$dst" ]]; then
+        mv "$dst" "${dst}.pre-switch-bak-$(date +%s)"
+    fi
+    ln -sfn "$src" "$dst"
+}
+
+unlink_if_symlink() {
+    local dst="$1"
+    if [[ -L "$dst" ]]; then
+        rm -f "$dst"
+    fi
+}
+
+ensure_v2_links() {
+    mkdir -p "$XDG_CONFIG_HOME/quickshell"
+    link_item "$TYME_V2_CFG/tymeconfig" "$XDG_CONFIG_HOME/tymeconfig"
+    link_item "$XDG_CONFIG_HOME/tymeconfig/quickshell" "$XDG_CONFIG_HOME/quickshell/tymeconfig"
+}
+
+notify_user() {
+    local urgency="$1" title="$2" body="$3"
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -u "$urgency" "$title" "$body" >/dev/null 2>&1 || true
+    fi
+}
+
+stop_v1_daemons() {
+    pkill -f '/.config/eww/scripts/right-hover-daemon.sh' 2>/dev/null || true
+    pkill -x eww 2>/dev/null || true
+    pkill -f '/.config/hypr/scripts/kitty.sh' 2>/dev/null || true
+    pkill -f '/.config/waybar/scripts/' 2>/dev/null || true
+    pkill -x waybar 2>/dev/null || true
+    pkill -x mako 2>/dev/null || true
+    pkill -x hyprpaper 2>/dev/null || true
+    pkill -x hypridle 2>/dev/null || true
+    pkill -f '/.local/bin/tyme-sfx-daemon' 2>/dev/null || true
+}
+
+stop_v2_daemons() {
+    if command -v quickshell >/dev/null 2>&1; then
+        quickshell kill -p "$QS_V2_SHELL" >/dev/null 2>&1 || true
+    fi
+    pkill -f 'tymeconfig/quickshell/shell\.qml' 2>/dev/null || true
+    pkill -f 'tymeconfig/scripts/kitty\.sh' 2>/dev/null || true
+    pkill -f '/.config/hypr/scripts/kitty.sh' 2>/dev/null || true
+    pkill -x hyprpaper 2>/dev/null || true
+    pkill -x hypridle 2>/dev/null || true
+    pkill -f '/.local/bin/tyme-sfx-daemon' 2>/dev/null || true
+}
+
+stop_caelestia_daemons() {
+    pkill -f '/etc/xdg/quickshell/caelestia' 2>/dev/null || true
+    quickshell kill -c caelestia >/dev/null 2>&1 || true
+    pkill -x gammastep 2>/dev/null || true
+}
+
+start_v1_daemons() {
+    pgrep -fx waybar >/dev/null 2>&1 || setsid -f waybar >/tmp/waybar-top.log 2>&1 </dev/null
+    pgrep -f '^waybar .*/sidebar[.]jsonc' >/dev/null 2>&1 || setsid -f waybar -c "$XDG_CONFIG_HOME/waybar/sidebar.jsonc" -s "$XDG_CONFIG_HOME/waybar/sidebar.css" >/tmp/waybar-side.log 2>&1 </dev/null
+    pgrep -x mako >/dev/null 2>&1 || setsid -f mako >/dev/null 2>&1 </dev/null
+    pgrep -x hyprpaper >/dev/null 2>&1 || setsid -f hyprpaper -c "$XDG_CONFIG_HOME/hypr/hyprpaper.conf" >/dev/null 2>&1 </dev/null
+    pgrep -x hypridle >/dev/null 2>&1 || setsid -f hypridle >/dev/null 2>&1 </dev/null
+    pgrep -f '/.config/eww/scripts/right-hover-daemon.sh' >/dev/null 2>&1 || setsid -f "$XDG_CONFIG_HOME/eww/scripts/right-hover-daemon.sh" >/dev/null 2>&1 </dev/null
+    pgrep -f '/.local/bin/tyme-sfx-daemon' >/dev/null 2>&1 || setsid -f /home/tyme/.local/bin/tyme-sfx-daemon >/dev/null 2>&1 </dev/null
+    pgrep -f '/.config/hypr/scripts/kitty.sh' >/dev/null 2>&1 || setsid -f "$XDG_CONFIG_HOME/hypr/scripts/kitty.sh" >/dev/null 2>&1 </dev/null
+    if command -v fcitx5 >/dev/null 2>&1; then
+        pgrep -x fcitx5 >/dev/null 2>&1 || setsid -f fcitx5 -d >/dev/null 2>&1 </dev/null
+    fi
+}
+
+start_v2_daemons() {
+    ensure_v2_links
+    if ! pgrep -f 'tymeconfig/quickshell/shell\.qml' >/dev/null 2>&1; then
+        setsid -f quickshell -d -p "$QS_V2_SHELL" >/tmp/tymeconfig-v2-qs.log 2>&1 </dev/null
+    fi
+    pgrep -x hyprpaper >/dev/null 2>&1 || setsid -f hyprpaper -c "$XDG_CONFIG_HOME/tymeconfig/hyprpaper.conf" >/dev/null 2>&1 </dev/null
+    pgrep -x hypridle >/dev/null 2>&1 || setsid -f hypridle -c "$XDG_CONFIG_HOME/tymeconfig/hypridle.conf" >/dev/null 2>&1 </dev/null
+    pgrep -f '/.local/bin/tyme-sfx-daemon' >/dev/null 2>&1 || setsid -f /home/tyme/.local/bin/tyme-sfx-daemon >/dev/null 2>&1 </dev/null
+    pgrep -f 'tymeconfig/scripts/kitty\.sh' >/dev/null 2>&1 || setsid -f "$XDG_CONFIG_HOME/tymeconfig/scripts/kitty.sh" >/dev/null 2>&1 </dev/null
+    if [[ -x /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 ]]; then
+        pgrep -f polkit-gnome-authentication-agent-1 >/dev/null 2>&1 || setsid -f /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 >/dev/null 2>&1 </dev/null
+    fi
+    if command -v fcitx5 >/dev/null 2>&1; then
+        pgrep -x fcitx5 >/dev/null 2>&1 || setsid -f fcitx5 -d >/dev/null 2>&1 </dev/null
+    fi
+}
+
+start_caelestia_daemons() {
+    if [[ ! -f "$XDG_STATE_HOME/caelestia/scheme.json" ]]; then
+        caelestia scheme set -n caelestia >/dev/null 2>&1 || true
+    fi
+    if [[ -x /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 ]]; then
+        pgrep -f polkit-gnome-authentication-agent-1 >/dev/null 2>&1 || setsid -f /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 >/dev/null 2>&1 </dev/null
+    fi
+    if command -v gnome-keyring-daemon >/dev/null 2>&1; then
+        pgrep -x gnome-keyring-daemon >/dev/null 2>&1 || gnome-keyring-daemon --start --components=secrets >/dev/null 2>&1 || true
+    fi
+    if command -v fcitx5 >/dev/null 2>&1; then
+        pgrep -x fcitx5 >/dev/null 2>&1 || setsid -f fcitx5 -d >/dev/null 2>&1 </dev/null
+    fi
+    if ! pgrep -f '/etc/xdg/quickshell/caelestia' >/dev/null 2>&1; then
+        setsid -f caelestia shell -d >/tmp/caelestia-shell.log 2>&1 </dev/null
+    fi
+}
+
+apply_links_for() {
+    local target="$1"
+    ensure_v2_links
+    local item
+    case "$target" in
+        tymeconfig-v2)
+            link_item "$TYME_V2_CFG/hypr" "$XDG_CONFIG_HOME/hypr"
+            for item in "${SHARED_ITEMS[@]}"; do
+                [[ "$item" == "hypr" ]] && continue
+                if [[ -e "$TYME_V2_CFG/$item" ]]; then
+                    link_item "$TYME_V2_CFG/$item" "$XDG_CONFIG_HOME/$item"
+                else
+                    link_item "$TYME_V1_CFG/$item" "$XDG_CONFIG_HOME/$item"
+                fi
+            done
+            for item in "${CAEL_ONLY_ITEMS[@]}"; do
+                unlink_if_symlink "$XDG_CONFIG_HOME/$item"
+            done
+            ;;
+        tymeconfigs)
+            for item in "${SHARED_ITEMS[@]}"; do
+                link_item "$TYME_V1_CFG/$item" "$XDG_CONFIG_HOME/$item"
+            done
+            for item in "${CAEL_ONLY_ITEMS[@]}"; do
+                unlink_if_symlink "$XDG_CONFIG_HOME/$item"
+            done
+            ;;
+        caelestiaconfigs)
+            for item in "${SHARED_ITEMS[@]}" "${CAEL_ONLY_ITEMS[@]}"; do
+                link_item "$CAEL_CFG/$item" "$XDG_CONFIG_HOME/$item"
+            done
+            ;;
+    esac
+}
+
+switch_to() {
+    local target="$1"
+    local force="${2:-false}"
+
+    if [[ "$target" == "caelestiaconfigs" ]] && ! command -v caelestia >/dev/null 2>&1 && [[ "$force" != "true" ]]; then
+        local msg="caelestia-shell / caelestia-cli not installed."
+        echo "$msg" >&2
+        notify_user critical "Caelestia Not Installed" "$msg"
+        exit 1
+    fi
+
+    case "$target" in
+        tymeconfig-v2)
+            stop_v1_daemons
+            stop_caelestia_daemons
+            ;;
+        tymeconfigs)
+            stop_v2_daemons
+            stop_caelestia_daemons
+            ;;
+        caelestiaconfigs)
+            stop_v1_daemons
+            stop_v2_daemons
+            ;;
+    esac
+
+    apply_links_for "$target"
+
+    mkdir -p "$XDG_STATE_HOME"
+    printf '%s\n' "$target" > "$STATE_FILE"
+    sync_state_json "$target"
+
+    if detect_hypr; then
+        hyprctl reload >/dev/null 2>&1 || true
+        sleep 0.2
+        exec 9>&-
+        case "$target" in
+            tymeconfig-v2)    start_v2_daemons ;;
+            tymeconfigs)      start_v1_daemons ;;
+            caelestiaconfigs) start_caelestia_daemons ;;
+        esac
+        notify_user low "Desktop Profile" "Switched to $(profile_label "$target")"
+    fi
+
+    echo "Switched to $target ($(profile_label "$target"))"
+}
+
+cmd="${1:-cycle}"
+force="false"
+if [[ "${2:-}" == "--force" ]]; then
+    force="true"
+fi
+
+case "$cmd" in
+    status)
+        current_profile
+        exit 0
+        ;;
+    status-json)
+        cur="$(current_profile)"
+        printf '{"profile":"%s","label":"%s"}\n' "$cur" "$(profile_label "$cur")"
+        exit 0
+        ;;
+    restore)
+        cur="$(current_profile)"
+        apply_links_for "$cur"
+        sync_state_json "$cur"
+        exit 0
+        ;;
+esac
+
+mkdir -p "$XDG_RUNTIME_DIR" "$XDG_STATE_HOME"
+exec 9>"$LOCK_FILE"
+flock -n 9 || exit 0
+
+case "$cmd" in
+    cycle|toggle)
+        cur="$(current_profile)"
+        case "$cur" in
+            tymeconfig-v2)    next="tymeconfigs" ;;
+            tymeconfigs)      next="caelestiaconfigs" ;;
+            caelestiaconfigs) next="tymeconfig-v2" ;;
+            *)                next="tymeconfig-v2" ;;
+        esac
+        switch_to "$next" "$force"
+        ;;
+    *)
+        if target="$(normalize_profile "$cmd" 2>/dev/null)"; then
+            switch_to "$target" "$force"
+        else
+            echo "Usage: $0 {v2|v1|caelestia|cycle|status|status-json|restore}" >&2
+            exit 2
+        fi
+        ;;
+esac

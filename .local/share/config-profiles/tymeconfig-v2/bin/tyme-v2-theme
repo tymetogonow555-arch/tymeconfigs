@@ -1,0 +1,328 @@
+#!/usr/bin/env python3
+"""Sync accents and wallpapers across Hyprland, Quickshell v2, Kitty, and tymevim."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+HOME = Path.home()
+CFG = Path(os.environ.get("XDG_CONFIG_HOME", HOME / ".config"))
+STATE = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state"))
+V2_CFG = CFG / "tymeconfig"
+if not V2_CFG.exists():
+    V2_CFG = HOME / ".local/share/config-profiles/tymeconfig-v2/.config/tymeconfig"
+
+STATE_JSON = STATE / "tyme-theme-v2.json"
+PROFILE_FILE = STATE / "tyme-config-profile"
+TYME_THEME_BIN = HOME / ".local/bin/tyme-theme"
+
+THEMES = {
+    "blue": {
+        "name": "Dodger Blue",
+        "primary": "#1e90ff",
+        "secondary": "#58a6ff",
+        "tertiary": "#00d2ff",
+        "bg_deep": "#0d1117",
+        "bg_card": "#141b2a",
+        "fg": "#e6edf3",
+        "fg_muted": "#7d8590",
+        "wallpaper": str(V2_CFG / "images/wallpaperv1.png"),
+    },
+    "green": {
+        "name": "Cyber Emerald",
+        "primary": "#00e676",
+        "secondary": "#5ae392",
+        "tertiary": "#00ffa3",
+        "bg_deep": "#08120e",
+        "bg_card": "#11241c",
+        "fg": "#e6f5ee",
+        "fg_muted": "#7ba38f",
+        "wallpaper": str(V2_CFG / "images/wallpaper3.png"),
+    },
+    "purple": {
+        "name": "Neon Violet",
+        "primary": "#a855f7",
+        "secondary": "#c084fc",
+        "tertiary": "#e879f9",
+        "bg_deep": "#0f0a17",
+        "bg_card": "#1d142b",
+        "fg": "#f1ebfa",
+        "fg_muted": "#9380b0",
+        "wallpaper": str(V2_CFG / "images/wallpaper4.png"),
+    },
+    "red": {
+        "name": "Crimson Red",
+        "primary": "#ff2e4c",
+        "secondary": "#ff6b81",
+        "tertiary": "#ff4757",
+        "bg_deep": "#120b0e",
+        "bg_card": "#221016",
+        "fg": "#f5e9ec",
+        "fg_muted": "#a3838c",
+        "wallpaper": str(V2_CFG / "images/wallpaper2.png"),
+    },
+}
+
+
+def load_state() -> dict:
+    data = {
+        "themeKey": "blue",
+        "name": "Dodger Blue",
+        "primary": "#1e90ff",
+        "secondary": "#58a6ff",
+        "tertiary": "#00d2ff",
+        "bgDeep": "#0d1117",
+        "bgCard": "#141b2a",
+        "fg": "#e6edf3",
+        "fgMuted": "#7d8590",
+        "wallpaper": str(V2_CFG / "images/wallpaperv1.png"),
+        "activeProfile": "tymeconfig-v2",
+    }
+    if STATE_JSON.exists():
+        try:
+            data.update(json.loads(STATE_JSON.read_text()))
+        except Exception:
+            pass
+    if PROFILE_FILE.exists():
+        p = PROFILE_FILE.read_text().strip()
+        if p:
+            data["activeProfile"] = p
+    return data
+
+
+def save_state(data: dict) -> None:
+    STATE.mkdir(parents=True, exist_ok=True)
+    STATE_JSON.write_text(json.dumps(data, indent=2) + "\n")
+
+
+def apply_hyprpaper(wallpaper: str) -> None:
+    wp = Path(wallpaper)
+    if not wp.exists():
+        return
+    hp_files = [V2_CFG / "hyprpaper.conf"]
+    if (CFG / "hypr").exists():
+        hp_files.append(CFG / "hypr/hyprpaper.conf")
+
+    monitors = ["eDP-1"]
+    res = subprocess.run(["hyprctl", "monitors", "-j"], capture_output=True, text=True)
+    if res.returncode == 0:
+        try:
+            mons = [m["name"] for m in json.loads(res.stdout) if m.get("name")]
+            if mons:
+                monitors = mons
+        except Exception:
+            pass
+
+    content = "\n\n".join(
+        f"wallpaper {{\n    monitor = {mon}\n    path = {wp}\n    fit_mode = cover\n}}"
+        for mon in monitors
+    ) + "\n"
+
+    for hp in hp_files:
+        try:
+            hp.write_text(content)
+        except Exception:
+            pass
+
+    if subprocess.run(["pgrep", "-x", "hyprpaper"], stdout=subprocess.DEVNULL).returncode == 0:
+        for mon in monitors:
+            subprocess.run(["hyprctl", "hyprpaper", "wallpaper", f"{mon},{wp},cover"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
+        conf = V2_CFG / "hyprpaper.conf"
+        subprocess.Popen(["hyprpaper", "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+def write_v2_general_lua(t: dict) -> None:
+    p = t["primary"].lstrip("#")
+    s = t["secondary"].lstrip("#")
+    ter = t["tertiary"].lstrip("#")
+    text = f"""hl.config({{
+    general = {{
+        gaps_in = 6,
+        gaps_out = 10,
+        border_size = 2,
+
+        ["col.active_border"] = {{
+            colors = {{
+                "rgba({p}ee)",
+                "rgba({ter}ee)",
+                "rgba({s}ee)",
+            }},
+            angle = 45,
+        }},
+
+        ["col.inactive_border"] = "rgba({p}38)",
+
+        layout = "dwindle",
+        resize_on_border = true,
+    }},
+}})
+"""
+    (V2_CFG / "conf/general.lua").write_text(text)
+    if (CFG / "hypr/conf").exists():
+        try:
+            (CFG / "hypr/conf/general.lua").write_text(text)
+        except Exception:
+            pass
+
+
+def write_kitty_and_nvim(t: dict) -> None:
+    p, s, ter = t["primary"], t["secondary"], t["tertiary"]
+    bg, card, fg, muted = t["bgDeep"], t["bgCard"], t["fg"], t["fgMuted"]
+
+    kitty_theme = CFG / "kitty/current-theme.conf"
+    if kitty_theme.parent.exists():
+        kitty_theme.write_text(
+            f"""## name: {t['name']} (tymeconfig v2)
+foreground              {fg}
+background              {bg}
+selection_foreground    {bg}
+selection_background    {p}
+cursor                  {p}
+cursor_text_color       {bg}
+url_color               {s}
+active_border_color     {p}
+inactive_border_color   {card}
+bell_border_color       #ff4757
+tab_bar_background      {bg}
+active_tab_foreground   {bg}
+active_tab_background   {p}
+inactive_tab_foreground {muted}
+inactive_tab_background {card}
+color0  {card}
+color8  #485468
+color1  #ff5c77
+color9  #ff7b91
+color2  #2ed573
+color10 #5ae392
+color3  #ffa502
+color11 #ffc048
+color4  {p}
+color12 {s}
+color5  #a371f7
+color13 #bc8cff
+color6  {ter}
+color14 #5ce1ff
+color7  #c9d1d9
+color15 #f0f6fc
+"""
+        )
+        subprocess.run(["pkill", "-USR1", "-x", "kitty"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    nvim_dir = CFG / "nvim/lua/config"
+    if (CFG / "nvim").exists():
+        nvim_dir.mkdir(parents=True, exist_ok=True)
+        (nvim_dir / "tyme_palette.lua").write_text(
+            "return {\n"
+            f'  primary = "{p}",\n'
+            f'  secondary = "{s}",\n'
+            f'  tertiary = "{ter}",\n'
+            f'  bg_deep = "{bg}",\n'
+            f'  bg_card = "{card}",\n'
+            f'  fg = "{fg}",\n'
+            f'  fg_muted = "{muted}",\n'
+            "}\n"
+        )
+
+
+def apply_theme(key: str, wall_override: str | None = None) -> int:
+    state = load_state()
+    if key in THEMES:
+        t = THEMES[key]
+        state.update({
+            "themeKey": key,
+            "name": t["name"],
+            "primary": t["primary"],
+            "secondary": t["secondary"],
+            "tertiary": t["tertiary"],
+            "bgDeep": t["bg_deep"],
+            "bgCard": t["bg_card"],
+            "fg": t["fg"],
+            "fgMuted": t["fg_muted"],
+        })
+        if wall_override:
+            state["wallpaper"] = wall_override
+        elif Path(t["wallpaper"]).exists():
+            state["wallpaper"] = t["wallpaper"]
+        save_state(state)
+
+        if TYME_THEME_BIN.exists():
+            subprocess.run([str(TYME_THEME_BIN), key], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+        write_v2_general_lua(state)
+        write_kitty_and_nvim(state)
+        apply_hyprpaper(state["wallpaper"])
+        subprocess.run(["hyprctl", "reload"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        print(f"Applied {state['name']} ({state['primary']})")
+        return 0
+
+    if key == "wall":
+        if TYME_THEME_BIN.exists():
+            cmd = [str(TYME_THEME_BIN), "wall"] + ([wall_override] if wall_override else [])
+            subprocess.run(cmd, check=False)
+        env_file = HOME / ".local/share/tyme-theme.env"
+        if env_file.exists():
+            txt = env_file.read_text()
+            for env_k, json_k in [
+                ("TYME_PRIMARY", "primary"),
+                ("TYME_SECONDARY", "secondary"),
+                ("TYME_BG_DEEP", "bgDeep"),
+                ("TYME_BG_CARD", "bgCard"),
+                ("TYME_FG", "fg"),
+                ("TYME_FG_MUTED", "fgMuted"),
+            ]:
+                m = re.search(rf'^{env_k}="([^"]+)"', txt, flags=re.M)
+                if m:
+                    state[json_k] = m.group(1)
+        state["themeKey"] = "wall"
+        state["name"] = "Matugen"
+        if wall_override:
+            state["wallpaper"] = wall_override
+        save_state(state)
+        write_v2_general_lua(state)
+        write_kitty_and_nvim(state)
+        if state.get("wallpaper"):
+            apply_hyprpaper(state["wallpaper"])
+        subprocess.run(["hyprctl", "reload"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return 0
+
+    return 1
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print("Usage: tyme-v2-theme <blue|green|purple|red|wall [img]|wallpaper <img|menu|status>", file=sys.stderr)
+        return 1
+
+    arg = sys.argv[1]
+    if arg == "status":
+        print(json.dumps(load_state()))
+        return 0
+    if arg == "wallpaper" and len(sys.argv) >= 3:
+        wp = str(Path(sys.argv[2]).expanduser())
+        state = load_state()
+        state["wallpaper"] = wp
+        save_state(state)
+        apply_hyprpaper(wp)
+        return 0
+    if arg == "menu":
+        if TYME_THEME_BIN.exists():
+            subprocess.run([str(TYME_THEME_BIN), "menu"], check=False)
+            # Re-sync from tyme-theme.env
+            cur_file = STATE / "tyme-theme"
+            if cur_file.exists():
+                k = cur_file.read_text().strip()
+                return apply_theme(k if k in THEMES else "wall")
+        return 0
+
+    wall_arg = sys.argv[2] if len(sys.argv) >= 3 else None
+    return apply_theme(arg, wall_arg)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

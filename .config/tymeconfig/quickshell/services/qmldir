@@ -1,0 +1,6 @@
+module services
+singleton Theme 1.0 Theme.qml
+singleton HyprService 1.0 HyprService.qml
+singleton MediaAudioService 1.0 MediaAudioService.qml
+singleton SystemService 1.0 SystemService.qml
+singleton NotifService 1.0 NotifService.qml

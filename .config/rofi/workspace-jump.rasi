@@ -1,0 +1,60 @@
+* {
+    bg: rgba(11, 16, 26, 0.90);
+    bg-alt: rgba(20, 27, 42, 0.95);
+    fg: #e6edf3;
+    fg-muted: #7d8590;
+    accent: #1e90ff;
+    accent-soft: rgba(30, 144, 255, 0.16);
+    border-soft: rgba(88, 166, 255, 0.32);
+    background-color: transparent;
+    text-color: @fg;
+    font: "JetBrainsMono Nerd Font Bold 11.5";
+}
+
+window {
+    width: 420px;
+    background-color: @bg;
+    border: 2px solid;
+    border-color: @accent;
+    border-radius: 20px;
+    padding: 16px;
+}
+
+mainbox {
+    children: [inputbar, message];
+    spacing: 10px;
+}
+
+inputbar {
+    background-color: @bg-alt;
+    border: 1.5px solid;
+    border-color: @accent;
+    border-radius: 999px;
+    padding: 9px 15px;
+    margin: 0px;
+    children: [prompt, entry];
+}
+
+prompt {
+    text-color: @accent;
+    padding: 0 10px 0 0;
+}
+
+entry {
+    placeholder: "Workspace # (no limit)...";
+    placeholder-color: @fg-muted;
+}
+
+message {
+    background-color: @accent-soft;
+    border: 1px solid;
+    border-color: @border-soft;
+    border-radius: 14px;
+    padding: 8px 14px;
+}
+
+textbox {
+    text-color: @fg-muted;
+    font: "JetBrainsMono Nerd Font Bold 9.5";
+    horizontal-align: 0.5;
+}

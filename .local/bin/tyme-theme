@@ -838,6 +838,70 @@ element-icon {{
 """
     )
 
+    (CFG / "rofi/workspace-jump.rasi").write_text(
+        f"""* {{
+    bg: rgba({t["bg_deep_rgb"]}, 0.90);
+    bg-alt: rgba({t["bg_card_rgb"]}, 0.95);
+    fg: {t["fg"]};
+    fg-muted: {t["fg_muted"]};
+    accent: {t["primary"]};
+    accent-soft: rgba({t["primary_rgb"]}, 0.16);
+    border-soft: rgba({t["secondary_rgb"]}, 0.32);
+    background-color: transparent;
+    text-color: @fg;
+    font: "JetBrainsMono Nerd Font Bold 11.5";
+}}
+
+window {{
+    width: 420px;
+    background-color: @bg;
+    border: 2px solid;
+    border-color: @accent;
+    border-radius: 20px;
+    padding: 16px;
+}}
+
+mainbox {{
+    children: [inputbar, message];
+    spacing: 10px;
+}}
+
+inputbar {{
+    background-color: @bg-alt;
+    border: 1.5px solid;
+    border-color: @accent;
+    border-radius: 999px;
+    padding: 9px 15px;
+    margin: 0px;
+    children: [prompt, entry];
+}}
+
+prompt {{
+    text-color: @accent;
+    padding: 0 10px 0 0;
+}}
+
+entry {{
+    placeholder: "Workspace # (no limit)...";
+    placeholder-color: @fg-muted;
+}}
+
+message {{
+    background-color: @accent-soft;
+    border: 1px solid;
+    border-color: @border-soft;
+    border-radius: 14px;
+    padding: 8px 14px;
+}}
+
+textbox {{
+    text-color: @fg-muted;
+    font: "JetBrainsMono Nerd Font Bold 9.5";
+    horizontal-align: 0.5;
+}}
+"""
+    )
+
 
 def write_mako_dunst(t: dict) -> None:
     (CFG / "mako/config").write_text(

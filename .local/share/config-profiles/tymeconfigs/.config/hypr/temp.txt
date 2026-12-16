@@ -1,0 +1,14 @@
+monitor=HDMI-A-1,1920x1080@60,-1920x200,1
+monitor=DP-2,2560x1440@144,0x0,1
+
+exec-once = awww-daemon
+exec-once = nm-applet
+exec-once = hyprctl dispatch focusmonitor eDP-1 && kitty -e bash -c "python /home/james/python/projects/time/main.py && bash"
+exec-once = swayidle -w timeout 180 'hyprlock'
+exec-once = awww img /home/james/.config/hypr/images/L1008463.JPG --outputs DP-2
+exec-once = awww img /home/james/.config/hypr/images/L1008464.JPG --outputs HDMI-A-1
+exec-once = python /home/james/python/projects/ard_buttons/main.py
+exec-once = python /home/james/python/projects/auto_scan/main.py
+
+exec-once = pactl load-module module-null-sink sink_name=virt_mic sink_properties=device.description=virt_mic
+exec-once = pactl load-module module-remap-source master=virt_mic.monitor source_name=virt_mic_mic source_properties=device.description=virt_mic_mic

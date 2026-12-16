@@ -1,123 +1,69 @@
-# tymeconfigs (v1.1)
+# tymeconfigs (v2.0)
 
-Arch Linux + Hyprland desktop configs, dynamic theme switcher (`tyme-theme`), dual Waybar setup (top bar + left dock), Eww right hover dashboard with live Drum Cat visualizer and MPRIS player, synthesized keyboard/UI SFX daemon (`tyme-sfx`), Fish + Bash powerline prompts, and Fcitx5 multi-language IME support.
+Unified 3-way Arch Linux + Hyprland desktop suite bundling **`tymeconfig v2`** (Quickshell / QML), **`tymeconfig v1`** (dual Waybar + Eww hover panels), and **`Caelestia Shell`** (`caelestiaconfigs`) with seamless live switching, a universal `Super + -` glassmorphic command palette, and an interactive `Super + D` tabbed dashboard with built-in Tetris.
 
-## What's New in `v1.1`
+## What's New in `v2.0`
 
-- **Fish Shell + Dynamic Prompt**: Auto-launches `fish` from `.bashrc` (toggle back to Bash anytime with `Ctrl+P`) with a matching powerline prompt synced to `tyme-theme`.
-- **Keyboard & UI Sound Effects (`tyme-sfx` / `tyme-sfx-daemon`)**: Low-latency synthesized mechanical key & UI SFX daemon (`creamy`, `clicky`, `thocky`, `poppy` profiles) controllable from the Eww dashboard.
-- **Upgraded Eww Right Hover Dashboard**: Live Cava-driven Drum Cat SVG visualizer (`drumcat_daemon.py`), built-in headless MPRIS2 + GStreamer audio player (`tyme_player.py`), universal media search/controls, SFX controls, and a singleton `eww` wrapper (`~/.local/bin/eww`).
-- **Multi-Language Input (`fcitx5` + Waybar)**: Fcitx5 configuration (`EN`, `RU`, `TH`, `ZH` Pinyin) with a Waybar language indicator (`~/.config/waybar/scripts/language.sh`) and `Alt+Shift` cycling.
-- **Hyprland & Audio Updates**: Added `SUPER + Home` fullscreen console terminal (`kitty-console`), updated layer/window rules, and EasyEffects audio presets.
-- **Sanitized Repository**: Configs are committed directly in this repository with all sensitive files, browser profiles, auth tokens, and caches excluded.
+- **Unified 3-Way Desktop Architecture (`tyme-config-switch`)**: Switch cleanly between `tymeconfig v2` (Quickshell), `tymeconfig v1` (Waybar + Eww), and `Caelestia Shell` with reboot-persistent profile state (`~/.local/state/tyme-config-profile`).
+- **Modular Lua Hyprland Configs (`~/.config/tymeconfig/`)**: `hyprland.lua` + `conf/*.lua` using `hl.bind` / `hl.config` / `hl.layer_rule` / `hl.window_rule` syntax (`Super + K` removed across all three profiles).
+- **Universal Command Palette & Switcher (`Super + -` / `tyme-palette`)**: Works across `v2`, `v1`, and `Caelestia Shell` (`#0d1117` glassmorphic card, `#1e90ff` accent):
+  - Searchable window actions (float, pin, fullscreen, close, `hyprctl kill`, Satty screenshot, `hyprpicker`), accent theme switching (`Dodger Blue`, `Cyber Emerald`, `Neon Violet`, `Matugen`), `hyprpaper` wallpaper swapping, and Tyme CLI launchers (`tymefetch`, `tymer`, `tyme-mathcli`, `shapespeak`, `tymevim`).
+  - Dedicated **Switch** entry: left-click cycles profiles; right-click opens a 3-way dropdown (`tymeconfig v2`, `tymeconfig v1`, `Caelestia Shell`).
+- **`tymeconfig v2` Quickshell UI**:
+  - **Top Capsule Bar**: Launcher + workspaces, dynamic media/notification + clock pill, and interactive Caelestia-style popouts (Media/Notifications scrubber, Wi-Fi scanner/connect, Bluetooth manager, PipeWire Output/App Mixer, `BAT1` + power profiles, and IME selector).
+  - **Left Dock**: Pinned apps (`rofi`, `kitty`, `thunar`, `google-chrome-stable`, `tymevim`), live `wlr-foreign-toplevel` taskbar with XDG icons, Wi-Fi, `hyprlock`, and power menu.
+  - **Tabbed Interactive Dashboard (`Super + D`)**: `Dashboard` overview + dedicated tabs for `Calendar` (local Markdown notes), `Performance` (CPU/RAM/`BAT1`, power profiles, process kill controls), `Media & Mixer` (MPRIS scrubber + per-app PipeWire sliders), `Themes & Walls` (synced across Hyprland, Quickshell, Kitty, and `tymevim`), and `Games` (interactive Tetris with emulator D-pad/buttons, heuristic Auto-Play AI, and manual/auto-level speed scaling).
 
 ## Release Assets
 
-Download `v1.1.zip` from the **[v1.1 Release](https://github.com/tymetogonow555-arch/tymeconfigs/releases/tag/v1.1)** (or clone this repo directly). The Arch Linux installer ISO (`archisov1.zip`) remains available on the **[v1 Release](https://github.com/tymetogonow555-arch/tymeconfigs/releases/tag/v1)**.
+Download `v2.0.zip` from the **[v2.0 Release](https://github.com/tymetogonow555-arch/tymeconfigs/releases/tag/v2.0)** (sanitized bundle with no sensitive files, tokens, caches, or browser profiles).
 
 | File | Contents |
 | --- | --- |
-| `v1.1.zip` | Sanitized `.config/`, `.local/bin/`, `.local/share/tyme-*`, `.bashrc`, `.bash_profile`, and `.gtkrc-2.0`. |
+| `v2.0.zip` | Sanitized `.config/` (including `tymeconfig` v2 + `v1`), `.local/bin/`, `.local/share/config-profiles/` (`tymeconfig-v2`, `tymeconfigs`, `caelestiaconfigs`), `.bashrc`, `.bash_profile`, `.gtkrc-2.0`. |
+| `v1.1.zip` (`v1.1`) | Previous `v1.1` Waybar + Eww bundle. |
 | `archisov1.zip` (`v1`) | Archived `archlinux-2026.12.01-x86_64.iso` installer image. |
 
----
-
-## 1. Install Arch Linux (Optional — from `archisov1.zip`)
-
-1. Download and extract `archisov1.zip` from the `v1` release:
-   ```bash
-   unzip archisov1.zip
-   ```
-2. Flash `archlinux-2026.12.01-x86_64.iso` to a USB drive (replace `/dev/sdX` with your target device):
-   ```bash
-   sudo dd bs=4M if=archlinux-2026.12.01-x86_64.iso of=/dev/sdX conv=fsync oflag=direct status=progress
-   ```
-3. Boot the USB and install Arch Linux (e.g., via `archinstall` with PipeWire, NetworkManager, and your user account).
-
----
-
-## 2. Install Desktop Packages
-
-### Official Arch repositories (`pacman`)
+## Packages (`pacman` / AUR)
 
 ```bash
 sudo pacman -S --needed \
-  hyprland hyprpaper hypridle hyprlock hyprshot xdg-desktop-portal-hyprland \
-  waybar eww rofi mako dunst \
+  hyprland hyprpaper hypridle hyprlock hyprshot hyprpicker xdg-desktop-portal-hyprland \
+  quickshell waybar eww rofi mako dunst \
   kitty fish btop cava fastfetch tmux yazi neovim \
   grim slurp satty cliphist wl-clipboard \
   fcitx5 fcitx5-configtool fcitx5-chinese-addons \
   easyeffects matugen qt6ct pavucontrol thunar \
-  playerctl pamixer brightnessctl networkmanager \
+  playerctl pamixer brightnessctl networkmanager power-profiles-daemon \
   jq python python-evdev python-numpy python-dbus python-gobject \
   gstreamer gst-plugins-base gst-plugins-good libnotify \
   eza bat fzf zoxide thefuck \
   ttf-jetbrains-mono-nerd noto-fonts noto-fonts-cjk noto-fonts-emoji
 ```
 
-### AUR packages (`yay` / `paru`)
-
-Optional tools used by the bar, dashboard, cursor theme, and live terminal wrappers:
+Optional AUR packages (including Caelestia Shell for the 3rd profile):
 
 ```bash
-yay -S --needed bibata-cursor-theme cmatrix tty-clock google-chrome
+yay -S --needed caelestia-shell caelestia-cli bibata-cursor-theme cmatrix tty-clock google-chrome
 ```
 
----
+## Install `v2.0`
 
-## 3. Install `v1.1` Configs
+```bash
+unzip -o v2.0.zip -d "$HOME"
+chmod +x ~/.local/bin/tyme-* ~/.local/bin/eww ~/.local/bin/btop ~/.local/bin/cmatrix ~/.local/bin/tty-clock \
+  ~/.local/bin/caelestiaconfigs ~/.local/bin/tymeconfigs \
+  ~/.local/share/config-profiles/tymeconfig-v2/install.sh \
+  ~/.local/share/config-profiles/tymeconfig-v2/bin/* \
+  ~/.config/tymeconfig/scripts/* ~/.config/hypr/scripts/*.sh ~/.config/waybar/scripts/*.sh \
+  ~/.config/eww/scripts/* ~/.config/ml4w/scripts/*.sh 2>/dev/null || true
+~/.local/share/config-profiles/tymeconfig-v2/install.sh
+tyme-config-switch v2
+```
 
-1. **Back up your existing configs** (recommended):
-   ```bash
-   mkdir -p ~/config-backup
-   cp -a ~/.config/hypr ~/.config/waybar ~/.config/eww ~/.config/rofi ~/.config/kitty ~/.config/fish ~/config-backup/ 2>/dev/null || true
-   cp -a ~/.bashrc ~/.bash_profile ~/config-backup/ 2>/dev/null || true
-   ```
+If your Linux username is not `tyme`, update `/home/tyme` references to `$HOME`:
 
-2. **Install via `v1.1.zip` or `git clone`**:
-   - Using the release archive:
-     ```bash
-     unzip -o v1.1.zip -d "$HOME"
-     ```
-   - Or cloning the repository:
-     ```bash
-     git clone https://github.com/tymetogonow555-arch/tymeconfigs.git
-     cp -a tymeconfigs/.config tymeconfigs/.local tymeconfigs/.bashrc tymeconfigs/.bash_profile tymeconfigs/.gtkrc-2.0 "$HOME/"
-     ```
-
-3. **Ensure scripts are executable**:
-   ```bash
-   chmod +x ~/.local/bin/tyme-* ~/.local/bin/eww ~/.local/bin/btop ~/.local/bin/cmatrix ~/.local/bin/tty-clock \
-     ~/.config/hypr/scripts/*.sh ~/.config/waybar/scripts/*.sh \
-     ~/.config/eww/scripts/* ~/.config/ml4w/scripts/*.sh
-   ```
-
-4. **If your Linux username is not `tyme`**:
-   A few config and script paths reference `/home/tyme`. Update them to your `$HOME`:
-   ```bash
-   grep -rl '/home/tyme' ~/.config ~/.local/bin ~/.bashrc ~/.bash_profile 2>/dev/null \
-     | xargs -r sed -i "s|/home/tyme|$HOME|g"
-   ```
-
-5. **Check monitor settings**:
-   Edit `~/.config/hypr/conf/monitor.lua` and `~/.config/hypr/hyprpaper.conf` if your display output is not `eDP-1` or `1920x1080@144`.
-
-6. **Enable `tyme-theme` and reload**:
-   ```bash
-   source ~/.bashrc
-   tyme-theme blue   # or: red | green | purple | wall | next | prev | menu
-   ```
-   Then start Hyprland from a TTY (`Hyprland`) or your display manager.
-
----
-
-## Key Highlights & Shortcuts
-
-- **Theme Switcher (`~/.local/bin/tyme-theme`)**: Switches colors across Hyprland, Hyprlock, Hyprpaper, Waybar, Eww, Rofi, Mako, Dunst, Kitty, Btop, Cava, Fastfetch, Tmux, Yazi, Neovim, GTK 3/4, Qt6ct, Fish, and Bash (`SUPER + SHIFT + T` or Waybar theme module / Eww right hover panel).
-- **Launcher**: `SUPER + SPACE` or `SUPER + CTRL + RETURN` (`rofi -show drun`)
-- **Terminal / Console**: `F1` (`kitty`, auto-unbound while Counter-Strike 2 is focused) or `SUPER + Home` (`kitty-console` fullscreen)
-- **Dashboard**: `SUPER + D` or hover right screen edge (`eww` right dashboard)
-- **Clipboard History**: `SUPER + V` (`cliphist` + `rofi`)
-- **Screenshot**: `SUPER + SHIFT + S` (`slurp` + `grim` + `satty`) or `ALT + R` (`hyprshot`)
-- **Input Method Cycle**: `ALT + SHIFT` (`EN` / `RU` / `TH` / `ZH` via `fcitx5`)
-- **Reload Waybar / Hyprpaper**: `SUPER + SHIFT + B` / `SUPER + SHIFT + W`
+```bash
+grep -rl '/home/tyme' ~/.config ~/.local/bin ~/.local/share/config-profiles ~/.bashrc ~/.bash_profile 2>/dev/null \
+  | xargs -r sed -i "s|/home/tyme|$HOME|g"
+```

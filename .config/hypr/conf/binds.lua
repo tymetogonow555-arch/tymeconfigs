@@ -79,15 +79,14 @@ hl.bind("ALT + TAB", hl.dsp.focus({ direction = "l" }))
 
 hl.bind("ALT + R", hl.dsp.exec_cmd("/usr/bin/hyprshot -m region"))
 
--- Kill
-
-hl.bind(mainMod .. " + K", hl.dsp.exec_cmd("/usr/bin/hyprctl kill"))
+-- SUPER + K scrapped intentionally
 
 -- Workspaces
 
 local mainMod = "SUPER"
 
 -- Switch workspaces
+hl.bind(mainMod .. " + C", hl.dsp.exec_cmd("/home/tyme/.config/hypr/scripts/workspace-jump.sh"))
 hl.bind(mainMod .. " + 1", hl.dsp.focus({ workspace = 1 }))
 hl.bind(mainMod .. " + 2", hl.dsp.focus({ workspace = 2 }))
 hl.bind(mainMod .. " + 3", hl.dsp.focus({ workspace = 3 }))
@@ -135,3 +134,6 @@ hl.bind("SHIFT + Alt_R", hl.dsp.exec_cmd("/home/tyme/.config/waybar/scripts/lang
 
 -- Console mode (empty workspace + fullscreen kitty)
 hl.bind(mainMod .. " + Home", hl.dsp.exec_cmd("/usr/bin/kitty --class kitty-console"))
+
+-- Universal Command Palette & 3-Way Switcher (v1 / v2 / Caelestia)
+hl.bind(mainMod .. " + Minus", hl.dsp.exec_cmd("/home/tyme/.local/bin/tyme-palette"))

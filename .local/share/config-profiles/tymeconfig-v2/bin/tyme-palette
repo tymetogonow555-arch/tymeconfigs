@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PATH="/home/tyme/.local/bin:/usr/local/bin:/usr/bin:$PATH"
+PALETTE_QML="/home/tyme/.config/tymeconfig/quickshell/palette/shell.qml"
+
+if [[ ! -f "$PALETTE_QML" ]]; then
+    PALETTE_QML="/home/tyme/.local/share/config-profiles/tymeconfig-v2/.config/tymeconfig/quickshell/palette/shell.qml"
+fi
+
+if pgrep -f 'tymeconfig/quickshell/palette/shell\.qml' >/dev/null 2>&1; then
+    exec quickshell ipc -p "$PALETTE_QML" call palette toggle
+else
+    setsid -f quickshell -d -n -p "$PALETTE_QML" >/tmp/tyme-palette.log 2>&1 </dev/null
+fi

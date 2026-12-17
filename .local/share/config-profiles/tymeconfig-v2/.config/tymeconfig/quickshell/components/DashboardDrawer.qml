@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
 import Quickshell
+import Quickshell.Io
 import Quickshell.Wayland
 import "../services"
 
@@ -8,7 +9,54 @@ PanelWindow {
     id: dashWin
 
     property bool open: false
-    property int currentTab: 0 // 0=Dashboard, 1=Calendar, 2=Performance, 3=Media, 4=Themes, 5=Games
+    property int currentTab: 0 // 0=Dashboard, 1=Calendar, 2=Performance, 3=Media, 4=Themes, 5=Games, 6=VMs
+    property bool vmControlLocked: false
+    property int brightnessPct: 100
+
+    function refreshBrightness() {
+        if (!brightProc.running) brightProc.running = true;
+    }
+
+    function setBrightness(pct) {
+        const clamped = Math.max(5, Math.min(100, Math.round(pct)));
+        brightnessPct = clamped;
+        Quickshell.execDetached(["brightnessctl", "set", `${clamped}%`]);
+    }
+
+    Process {
+        id: brightProc
+        command: ["brightnessctl", "-m"]
+        stdout: StdioCollector {
+            onStreamFinished: {
+                const parts = (text || "").trim().split(",");
+                if (parts.length >= 4) {
+                    const val = parseInt(parts[3].replace("%", ""), 10);
+                    if (!isNaN(val)) dashWin.brightnessPct = Math.max(5, Math.min(100, val));
+                }
+            }
+        }
+    }
+
+    onOpenChanged: {
+        if (!open && vmControlLocked) {
+            vmsCard.exitControlMode();
+        }
+        if (open) {
+            refreshBrightness();
+            if (currentTab === 5)
+                gamesHub.focusActiveGame();
+            if (currentTab === 6)
+                vmsCard.focus();
+        }
+    }
+
+    Component.onCompleted: refreshBrightness()
+
+    Component.onDestruction: {
+        if (vmControlLocked) {
+            Quickshell.execDetached(["hyprctl", "eval", "hl.dispatch(hl.dsp.submap(\"reset\"))"]);
+        }
+    }
 
     visible: open
     anchors {
@@ -21,10 +69,11 @@ PanelWindow {
     WlrLayershell.namespace: "tymeconfig-dashboard"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.exclusionMode: ExclusionMode.Ignore
-    WlrLayershell.keyboardFocus: open ? WlrKeyboardFocus.OnDemand : WlrKeyboardFocus.None
+    WlrLayershell.keyboardFocus: !open ? WlrKeyboardFocus.None : (vmControlLocked ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.OnDemand)
 
     MouseArea {
         anchors.fill: parent
+        enabled: !dashWin.vmControlLocked
         onClicked: dashWin.open = false
         Rectangle {
             anchors.fill: parent
@@ -44,7 +93,9 @@ PanelWindow {
 
         MouseArea { anchors.fill: parent } // swallow backdrop clicks inside panel
 
-        Keys.onEscapePressed: dashWin.open = false
+        Keys.onEscapePressed: {
+            if (!dashWin.vmControlLocked) dashWin.open = false;
+        }
 
         ColumnLayout {
             anchors.fill: parent
@@ -57,16 +108,77 @@ PanelWindow {
                 spacing: 10
 
                 Text {
-                    text: "󰣇  tymeconfig v2"
+                    text: dashWin.vmControlLocked ? "󰍹  VM CONTROL LOCKED — type 'tymeclose' to exit" : "󰣇  tymeconfig v2"
                     font.family: Theme.fontFamily
                     font.pixelSize: 14
                     font.bold: true
-                    color: Theme.fg
+                    color: dashWin.vmControlLocked ? Theme.danger : Theme.fg
                 }
 
                 Item { Layout.fillWidth: true }
 
+                // Brightness Slider Pill
                 Rectangle {
+                    visible: !dashWin.vmControlLocked
+                    Layout.preferredHeight: 28
+                    Layout.preferredWidth: 168
+                    radius: 14
+                    color: Qt.rgba(1, 1, 1, 0.06)
+                    border.width: 1
+                    border.color: Theme.glassMutedBorder
+
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 10
+                        anchors.rightMargin: 10
+                        spacing: 6
+
+                        Text {
+                            text: "󰃟"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 12
+                            color: Theme.warning
+                        }
+
+                        Rectangle {
+                            id: brightTrack
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 6
+                            radius: 3
+                            color: Qt.rgba(1, 1, 1, 0.14)
+
+                            Rectangle {
+                                width: parent.width * (dashWin.brightnessPct / 100.0)
+                                height: parent.height
+                                radius: 3
+                                color: Theme.warning
+                            }
+
+                            MouseArea {
+                                anchors.fill: parent
+                                anchors.topMargin: -8
+                                anchors.bottomMargin: -8
+                                cursorShape: Qt.PointingHandCursor
+                                onPressed: mouse => dashWin.setBrightness((mouse.x / Math.max(1, brightTrack.width)) * 100)
+                                onPositionChanged: mouse => {
+                                    if (pressed) dashWin.setBrightness((mouse.x / Math.max(1, brightTrack.width)) * 100);
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: dashWin.brightnessPct + "%"
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 9
+                            color: Theme.fgMuted
+                            Layout.preferredWidth: 26
+                            horizontalAlignment: Text.AlignRight
+                        }
+                    }
+                }
+
+                Rectangle {
+                    visible: !dashWin.vmControlLocked
                     Layout.preferredHeight: 28; Layout.preferredWidth: dndTxt.implicitWidth + 16; radius: 14
                     color: NotifService.dnd ? Qt.rgba(Theme.warning.r, Theme.warning.g, Theme.warning.b, 0.22) : Qt.rgba(1,1,1,0.06)
                     Text {
@@ -84,6 +196,7 @@ PanelWindow {
                 }
 
                 Rectangle {
+                    visible: !dashWin.vmControlLocked
                     Layout.preferredHeight: 28; Layout.preferredWidth: palTxt.implicitWidth + 16; radius: 14
                     color: Qt.rgba(Theme.primary.r, Theme.primary.g, Theme.primary.b, 0.20)
                     border.width: 1
@@ -107,6 +220,7 @@ PanelWindow {
                 }
 
                 Rectangle {
+                    visible: !dashWin.vmControlLocked
                     Layout.preferredWidth: 28; Layout.preferredHeight: 28; radius: 14
                     color: Qt.rgba(1, 1, 1, 0.08)
                     Text { anchors.centerIn: parent; text: "×"; font.pixelSize: 16; color: Theme.fg }
@@ -119,6 +233,7 @@ PanelWindow {
 
             // Tab Strip (Every Dashboard Module + Games)
             Rectangle {
+                visible: !dashWin.vmControlLocked
                 Layout.fillWidth: true
                 Layout.preferredHeight: 42
                 radius: 13
@@ -138,7 +253,8 @@ PanelWindow {
                             { idx: 2, icon: "", label: "Performance" },
                             { idx: 3, icon: "󰎆", label: "Media & Mixer" },
                             { idx: 4, icon: "󰏘", label: "Themes & Walls" },
-                            { idx: 5, icon: "󰊗", label: "Games" }
+                            { idx: 5, icon: "󰊗", label: "Games" },
+                            { idx: 6, icon: "󰍹", label: "VMs" }
                         ]
                         delegate: Rectangle {
                             id: tabBtn
@@ -178,7 +294,7 @@ PanelWindow {
                                 onClicked: {
                                     dashWin.currentTab = tabBtn.modelData.idx;
                                     if (tabBtn.modelData.idx === 5)
-                                        tetrisGame.forceActiveFocus();
+                                        gamesHub.focusActiveGame();
                                 }
                             }
                         }
@@ -244,12 +360,23 @@ PanelWindow {
                 Layout.fillHeight: true
             }
 
-            // Tab 5: Games (Interactive Tetris)
-            TetrisGameCard {
-                id: tetrisGame
+            // Tab 5: Games (Tetris & Rubik's Cube 3D)
+            GamesHubCard {
+                id: gamesHub
                 visible: dashWin.currentTab === 5
                 Layout.fillWidth: true
                 Layout.fillHeight: true
+            }
+
+            // Tab 6: VMs (QEMU/KVM Inline Console + Secret Hyprland VM + Full-PC Arch Clone)
+            VMsCard {
+                id: vmsCard
+                visible: dashWin.currentTab === 6
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                onControlLockChanged: locked => {
+                    dashWin.vmControlLocked = locked;
+                }
             }
         }
     }

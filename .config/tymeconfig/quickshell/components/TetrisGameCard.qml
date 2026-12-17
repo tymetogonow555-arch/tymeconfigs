@@ -28,6 +28,9 @@ Rectangle {
     property bool autoPlay: false
     property string aiStrategy: "tetris" // "balanced", "tetris", "tspin", "downstack"
     property bool rollingMode: true
+    property string solverMode: "engine" // "ai" | "engine" (1 selected only so zero lag)
+    property int aiReflexMs: 16        // 0 = unlimited 1-per-frame burst, 1..250ms
+    property int engineReflexMs: 0     // 0 = unlimited (instant DAS/ARR + 2-ply always-best), 1..100ms
     property bool paused: false
     property bool gameOver: false
     property int renderTick: 0
@@ -41,8 +44,10 @@ Rectangle {
     property int lockResets: 0
     property bool onFloor: false
 
-    // Rolling / DAS-ARR state
-    property int heldDir: 0 // -1, 0, 1
+    // Rolling / AutoRepeat state
+    property bool autoRepeatEnabled: true
+    property int autoRepeatMs: 25
+    property string heldAction: ""
     property var aiPlan: null
 
     readonly property var shapes: ({
@@ -59,10 +64,10 @@ Rectangle {
 
     readonly property int effectiveSpeed: {
         const base = autoSpeedOnLevel ? level : 1;
-        return Math.max(1, Math.min(20, base + manualSpeedOffset));
+        return Math.max(1, base + manualSpeedOffset);
     }
 
-    readonly property int dropIntervalMs: Math.max(55, Math.round(680 * Math.pow(0.83, effectiveSpeed - 1)))
+    readonly property int dropIntervalMs: Math.max(1, Math.round(680 * Math.pow(0.83, effectiveSpeed - 1)))
 
     // SRS-like wall-kick offsets (supports horizontal + vertical T-spin tucks)
     readonly property var srsKicks: [
@@ -489,12 +494,66 @@ Rectangle {
         );
     }
 
-    function bestPlacementForType(pieceType, strategy) {
+    function bestPlacementForTypeOnBoard(srcBoard, pieceType, strategy) {
         let bestScore = -1e9;
         let bestRot = 0;
         let bestX = 3;
-        let bestUseTuck = false;
+        let bestNextBoard = null;
 
+        let blocks = cloneBlocks(shapes[pieceType].blocks);
+        const maxRots = (pieceType === "O") ? 1 : 4;
+
+        for (let r = 0; r < maxRots; r++) {
+            for (let x = -2; x < cols + 1; x++) {
+                if (collides(srcBoard, blocks, x, 0)) continue;
+                let y = 0;
+                while (!collides(srcBoard, blocks, x, y + 1)) y++;
+
+                const sim = srcBoard.map(row => row.slice());
+                let valid = true;
+                for (const b of blocks) {
+                    const nx = x + b[0];
+                    const ny = y + b[1];
+                    if (ny < 0 || ny >= rows || nx < 0 || nx >= cols) {
+                        valid = false;
+                        break;
+                    }
+                    sim[ny][nx] = "X";
+                }
+                if (!valid) continue;
+
+                let cleared = 0;
+                const filtered = [];
+                for (let rr = 0; rr < rows; rr++) {
+                    if (sim[rr].every(v => v !== "")) cleared++;
+                    else filtered.push(sim[rr]);
+                }
+                while (filtered.length < rows) {
+                    const er = [];
+                    for (let cc = 0; cc < cols; cc++) er.push("");
+                    filtered.unshift(er);
+                }
+
+                const sc = evaluateBoardForStrategy(filtered, cleared, pieceType, x, y, r > 0, strategy);
+                if (sc > bestScore) {
+                    bestScore = sc;
+                    bestRot = r;
+                    bestX = x;
+                    bestNextBoard = filtered;
+                }
+            }
+            blocks = rotateBlocksCW(blocks, pieceType);
+        }
+        return { score: bestScore, rot: bestRot, x: bestX, boardAfter: bestNextBoard };
+    }
+
+    // Beam-pruned 2-Ply Always-Best Lookahead Search (evaluates top 5 ply-1 moves -> 8x faster, zero lag)
+    function bestTwoPlyPlan(pieceType, followType, strategy) {
+        if (gameRoot.solverMode !== "engine" || !followType) {
+            return bestPlacementForTypeOnBoard(board, pieceType, strategy);
+        }
+
+        const candidates = [];
         let blocks = cloneBlocks(shapes[pieceType].blocks);
         const maxRots = (pieceType === "O") ? 1 : 4;
 
@@ -529,34 +588,68 @@ Rectangle {
                     filtered.unshift(er);
                 }
 
-                const sc = evaluateBoardForStrategy(filtered, cleared, pieceType, x, y, r > 0, strategy);
-                if (sc > bestScore) {
-                    bestScore = sc;
-                    bestRot = r;
-                    bestX = x;
-                    bestUseTuck = false;
-                }
+                const ply1 = evaluateBoardForStrategy(filtered, cleared, pieceType, x, y, r > 0, strategy);
+                candidates.push({ ply1, rot: r, x, boardAfter: filtered });
             }
             blocks = rotateBlocksCW(blocks, pieceType);
         }
-        return { score: bestScore, rot: bestRot, x: bestX, useTuck: bestUseTuck };
+
+        if (candidates.length === 0)
+            return { score: -1e9, rot: 0, x: 3 };
+
+        candidates.sort((a, b) => b.ply1 - a.ply1);
+        const topK = candidates.slice(0, 5);
+
+        let bestScore = -1e9;
+        let bestRot = topK[0].rot;
+        let bestX = topK[0].x;
+        for (const cand of topK) {
+            const ply2 = bestPlacementForTypeOnBoard(cand.boardAfter, followType, strategy).score;
+            const combined = cand.ply1 * 0.35 + ply2 * 0.65;
+            if (combined > bestScore) {
+                bestScore = combined;
+                bestRot = cand.rot;
+                bestX = cand.x;
+            }
+        }
+        return { score: bestScore, rot: bestRot, x: bestX };
     }
 
     function planAiMove() {
         if (!activePiece) return;
-        const curPlan = bestPlacementForType(activePiece.type, aiStrategy);
+        const curPlan = bestTwoPlyPlan(activePiece.type, nextType, aiStrategy);
 
-        // Pro Hold consideration: swap if held/next piece fits the strategy meaningfully better
+        // Hold evaluation when Engine mode is selected or strong 1-ply gain in AI mode
         if (!holdUsed) {
             const altType = holdType !== "" ? holdType : nextType;
-            const altPlan = bestPlacementForType(altType, aiStrategy);
-            if (altPlan.score > curPlan.score + 1.1) {
+            const altFollow = holdType !== "" ? nextType : null;
+            const altPlan = bestTwoPlyPlan(altType, altFollow, aiStrategy);
+            const margin = (solverMode === "engine") ? 0.35 : 1.1;
+            if (altPlan.score > curPlan.score + margin) {
                 holdPiece();
                 return;
             }
         }
 
         aiPlan = { rotRemaining: curPlan.rot, targetX: curPlan.x };
+    }
+
+    // Complete current piece in 1 clean step when running at unlimited (0ms) reflex
+    function placeAiInstant() {
+        if (!autoPlay || !activePiece || paused || gameOver) return;
+        if (!aiPlan) planAiMove();
+        if (!aiPlan) return;
+        while (aiPlan.rotRemaining > 0) {
+            if (!rotateActive(1)) break;
+            aiPlan.rotRemaining--;
+        }
+        while (activePiece && activePiece.x < aiPlan.targetX) {
+            if (!moveHorizontal(1)) break;
+        }
+        while (activePiece && activePiece.x > aiPlan.targetX) {
+            if (!moveHorizontal(-1)) break;
+        }
+        if (activePiece) hardDrop();
     }
 
     // Fast pro reflex stepping (bursts rotation + horizontal rolling alignment smoothly)
@@ -605,65 +698,95 @@ Rectangle {
         onTriggered: gameRoot.calloutText = ""
     }
 
-    // Fast pro reflex AI timer (bursts rapidly in rolling mode)
+    // Single active Reflex Timer (1 mode only: AI OR Engine; 16ms frame-paced floor so 0ms/unlimited never freezes UI)
+    readonly property int activeReflexMs: (solverMode === "engine") ? engineReflexMs : aiReflexMs
+
     Timer {
         id: aiTimer
-        interval: gameRoot.rollingMode
-            ? Math.max(18, Math.round(gameRoot.dropIntervalMs / 9))
-            : Math.max(40, Math.round(gameRoot.dropIntervalMs / 4))
+        interval: Math.max(16, gameRoot.activeReflexMs)
         running: gameRoot.visible && gameRoot.autoPlay && !gameRoot.paused && !gameRoot.gameOver
         repeat: true
-        onTriggered: gameRoot.stepAi()
+        onTriggered: {
+            if (gameRoot.activeReflexMs === 0) {
+                // Unlimited reflex: 1 full piece placement per frame (~60 pieces/sec, zero UI lag)
+                gameRoot.placeAiInstant();
+            } else {
+                gameRoot.stepAi();
+            }
+        }
     }
 
-    // Rolling / fast-reflex horizontal repeat (DAS -> ARR)
+    function triggerAction(act) {
+        if (act === "left") moveHorizontal(-1);
+        else if (act === "right") moveHorizontal(1);
+        else if (act === "down") stepDown(true);
+        else if (act === "rotL") rotateActive(-1);
+        else if (act === "rotR") rotateActive(1);
+        else if (act === "softFloor") instantSoftDrop();
+    }
+
+    function startHoldAction(act) {
+        triggerAction(act);
+        if (!autoRepeatEnabled) {
+            heldAction = "";
+            holdDelayTimer.stop();
+            holdRepeatTimer.stop();
+            return;
+        }
+        heldAction = act;
+        holdRepeatTimer.stop();
+        holdDelayTimer.restart();
+    }
+
+    function stopHoldAction(act) {
+        if (!act || heldAction === act) {
+            heldAction = "";
+            holdDelayTimer.stop();
+            holdRepeatTimer.stop();
+        }
+    }
+
+    // Horizontal / Button AutoRepeat (ON = press-and-hold repeats at autoRepeatMs; OFF = 1 press per 1 move)
     Timer {
-        id: dasTimer
-        interval: gameRoot.rollingMode ? 85 : 135
+        id: holdDelayTimer
+        interval: gameRoot.rollingMode ? 75 : 130
         repeat: false
-        onTriggered: if (gameRoot.heldDir !== 0) arrTimer.start()
+        onTriggered: {
+            if (gameRoot.autoRepeatEnabled && gameRoot.heldAction !== "")
+                holdRepeatTimer.start();
+        }
     }
 
     Timer {
-        id: arrTimer
-        interval: gameRoot.rollingMode ? 22 : 42
+        id: holdRepeatTimer
+        interval: Math.max(1, gameRoot.autoRepeatMs)
         repeat: true
         onTriggered: {
-            if (gameRoot.heldDir !== 0)
-                gameRoot.moveHorizontal(gameRoot.heldDir);
-            else
+            if (!gameRoot.autoRepeatEnabled || gameRoot.heldAction === "") {
                 stop();
+                return;
+            }
+            gameRoot.triggerAction(gameRoot.heldAction);
         }
     }
 
     Keys.onPressed: event => {
         if (event.isAutoRepeat) {
-            // Allow down soft-drop repeat, let DAS/ARR handle crisp left/right rolling
-            if (event.key === Qt.Key_Down || event.key === Qt.Key_S) {
-                stepDown(true); event.accepted = true;
-            }
+            event.accepted = true;
             return;
         }
         if (event.key === Qt.Key_Left || event.key === Qt.Key_A) {
-            heldDir = -1;
-            moveHorizontal(-1);
-            dasTimer.restart();
-            arrTimer.stop();
-            event.accepted = true;
+            startHoldAction("left"); event.accepted = true;
         } else if (event.key === Qt.Key_Right || event.key === Qt.Key_D) {
-            heldDir = 1;
-            moveHorizontal(1);
-            dasTimer.restart();
-            arrTimer.stop();
-            event.accepted = true;
+            startHoldAction("right"); event.accepted = true;
         } else if (event.key === Qt.Key_Z) {
-            rotateActive(-1); event.accepted = true; // Rotate Left (CCW)
+            startHoldAction("rotL"); event.accepted = true;
         } else if (event.key === Qt.Key_X) {
-            rotateActive(1); event.accepted = true;  // Rotate Right (CW)
+            startHoldAction("rotR"); event.accepted = true;
         } else if (event.key === Qt.Key_Up || event.key === Qt.Key_W) {
-            instantSoftDrop(); event.accepted = true; // Instant Soft Drop to Floor (for T-Spins!)
+            startHoldAction("softFloor"); event.accepted = true;
         } else if (event.key === Qt.Key_Down || event.key === Qt.Key_S) {
-            stepDown(true); event.accepted = true;
+            startHoldAction("down"); event.accepted = true;
         } else if (event.key === Qt.Key_Space) {
             hardDrop(); event.accepted = true;
         } else if (event.key === Qt.Key_C) {
@@ -673,7 +796,7 @@ Rectangle {
         } else if (event.key === Qt.Key_R) {
             startNewGame(); event.accepted = true;
         } else if (event.key === Qt.Key_Plus || event.key === Qt.Key_Equal) {
-            manualSpeedOffset = Math.min(14, manualSpeedOffset + 1); event.accepted = true;
+            manualSpeedOffset = manualSpeedOffset + 1; event.accepted = true;
         } else if (event.key === Qt.Key_Minus) {
             manualSpeedOffset = Math.max(-5, manualSpeedOffset - 1); event.accepted = true;
         }
@@ -681,11 +804,12 @@ Rectangle {
 
     Keys.onReleased: event => {
         if (event.isAutoRepeat) return;
-        if ((event.key === Qt.Key_Left || event.key === Qt.Key_A) && heldDir === -1) {
-            heldDir = 0; dasTimer.stop(); arrTimer.stop();
-        } else if ((event.key === Qt.Key_Right || event.key === Qt.Key_D) && heldDir === 1) {
-            heldDir = 0; dasTimer.stop(); arrTimer.stop();
-        }
+        if (event.key === Qt.Key_Left || event.key === Qt.Key_A) stopHoldAction("left");
+        else if (event.key === Qt.Key_Right || event.key === Qt.Key_D) stopHoldAction("right");
+        else if (event.key === Qt.Key_Down || event.key === Qt.Key_S) stopHoldAction("down");
+        else if (event.key === Qt.Key_Z) stopHoldAction("rotL");
+        else if (event.key === Qt.Key_X) stopHoldAction("rotR");
+        else if (event.key === Qt.Key_Up || event.key === Qt.Key_W) stopHoldAction("softFloor");
     }
 
     RowLayout {
@@ -934,17 +1058,17 @@ Rectangle {
                 }
             }
 
-            // Pro Auto-Play + Strategy Selector + Rolling & Speed Controls
+            // Pro Auto-Play + Strategy + 1-Only Reflex + AutoRepeat & Speed Setters
             Rectangle {
                 Layout.fillWidth: true
-                Layout.preferredHeight: 118
+                Layout.preferredHeight: 190
                 radius: 12
                 color: Qt.rgba(1, 1, 1, 0.04)
 
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.margins: 8
-                    spacing: 6
+                    spacing: 5
 
                     // Top row: Auto-Play, Rolling Reflexes, Auto-Speed
                     RowLayout {
@@ -1058,6 +1182,192 @@ Rectangle {
                         }
                     }
 
+                    // Row 3: Exclusive 1-Only Selector (AI OR Engine) + Active Reflex Setter
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        // 1-Only Segmented Mode Selector
+                        Rectangle {
+                            Layout.preferredWidth: 54; Layout.preferredHeight: 22; radius: 6
+                            color: gameRoot.solverMode === "ai" ? Theme.success : Qt.rgba(1, 1, 1, 0.06)
+                            Text {
+                                anchors.centerIn: parent
+                                text: "AI"
+                                font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
+                                color: gameRoot.solverMode === "ai" ? "#0d1117" : Theme.fgMuted
+                            }
+                            MouseArea {
+                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    gameRoot.solverMode = "ai";
+                                    if (gameRoot.autoPlay) gameRoot.planAiMove();
+                                    gameRoot.forceActiveFocus();
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.preferredWidth: 68; Layout.preferredHeight: 22; radius: 6
+                            color: gameRoot.solverMode === "engine" ? Theme.tertiary : Qt.rgba(1, 1, 1, 0.06)
+                            Text {
+                                anchors.centerIn: parent
+                                text: "Engine"
+                                font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
+                                color: gameRoot.solverMode === "engine" ? "#0d1117" : Theme.fgMuted
+                            }
+                            MouseArea {
+                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    gameRoot.solverMode = "engine";
+                                    if (gameRoot.autoPlay) gameRoot.planAiMove();
+                                    gameRoot.forceActiveFocus();
+                                }
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        // Active Reflex Setter (shows ONLY AI OR Engine)
+                        Text {
+                            text: gameRoot.solverMode === "ai"
+                                ? (gameRoot.aiReflexMs === 0 ? "AI: ∞" : `AI: ${gameRoot.aiReflexMs}ms`)
+                                : (gameRoot.engineReflexMs === 0 ? "Engine: ∞ BEST" : `Engine: ${gameRoot.engineReflexMs}ms`)
+                            font.family: Theme.fontFamily; font.pixelSize: 10; font.bold: true
+                            color: gameRoot.solverMode === "ai" ? Theme.success : Theme.tertiary
+                        }
+
+                        Rectangle {
+                            Layout.preferredWidth: 24; Layout.preferredHeight: 22; radius: 6
+                            color: Qt.rgba(1, 1, 1, 0.08)
+                            Text { anchors.centerIn: parent; text: "−"; font.pixelSize: 12; color: Theme.fg }
+                            MouseArea {
+                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (gameRoot.solverMode === "ai")
+                                        gameRoot.aiReflexMs = Math.min(250, gameRoot.aiReflexMs === 0 ? 16 : gameRoot.aiReflexMs + 16);
+                                    else
+                                        gameRoot.engineReflexMs = Math.min(120, gameRoot.engineReflexMs === 0 ? 16 : gameRoot.engineReflexMs + 10);
+                                    gameRoot.forceActiveFocus();
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.preferredWidth: 24; Layout.preferredHeight: 22; radius: 6
+                            color: Qt.rgba(1, 1, 1, 0.08)
+                            Text { anchors.centerIn: parent; text: "+"; font.pixelSize: 12; color: Theme.fg }
+                            MouseArea {
+                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (gameRoot.solverMode === "ai")
+                                        gameRoot.aiReflexMs = Math.max(0, gameRoot.aiReflexMs - 16);
+                                    else
+                                        gameRoot.engineReflexMs = Math.max(0, gameRoot.engineReflexMs - 10);
+                                    gameRoot.forceActiveFocus();
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.preferredWidth: 46; Layout.preferredHeight: 22; radius: 6
+                            color: gameRoot.activeReflexMs === 0
+                                ? (gameRoot.solverMode === "ai" ? Theme.success : Theme.tertiary)
+                                : Qt.rgba(1, 1, 1, 0.08)
+                            Text {
+                                anchors.centerIn: parent
+                                text: gameRoot.solverMode === "engine" ? "∞ BEST" : "∞ MAX"
+                                font.family: Theme.fontFamily; font.pixelSize: 8; font.bold: true
+                                color: gameRoot.activeReflexMs === 0 ? "#0d1117" : Theme.fg
+                            }
+                            MouseArea {
+                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    if (gameRoot.solverMode === "ai") gameRoot.aiReflexMs = 0;
+                                    else gameRoot.engineReflexMs = 0;
+                                    if (gameRoot.autoPlay) gameRoot.planAiMove();
+                                    gameRoot.forceActiveFocus();
+                                }
+                            }
+                        }
+                    }
+
+                    // Row 4: AutoRepeat Toggle + Configurable Hold-Repeat Speed (OFF = 1 press per 1 move)
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+
+                        Rectangle {
+                            Layout.preferredHeight: 22
+                            Layout.preferredWidth: arLbl.implicitWidth + 14
+                            radius: 6
+                            color: gameRoot.autoRepeatEnabled ? Theme.primary : Qt.rgba(1, 1, 1, 0.08)
+                            Text {
+                                id: arLbl
+                                anchors.centerIn: parent
+                                text: gameRoot.autoRepeatEnabled ? "AutoRepeat: ON" : "AutoRepeat: OFF (1:1)"
+                                font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: true
+                                color: gameRoot.autoRepeatEnabled ? "#0d1117" : Theme.fg
+                            }
+                            MouseArea {
+                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    gameRoot.autoRepeatEnabled = !gameRoot.autoRepeatEnabled;
+                                    if (!gameRoot.autoRepeatEnabled) gameRoot.stopHoldAction("");
+                                    gameRoot.forceActiveFocus();
+                                }
+                            }
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Text {
+                            visible: gameRoot.autoRepeatEnabled
+                            text: `Hold: ${gameRoot.autoRepeatMs}ms`
+                            font.family: Theme.fontFamily; font.pixelSize: 9; color: Theme.secondary
+                        }
+                        Rectangle {
+                            visible: gameRoot.autoRepeatEnabled
+                            Layout.preferredWidth: 24; Layout.preferredHeight: 22; radius: 6
+                            color: Qt.rgba(1, 1, 1, 0.08)
+                            Text { anchors.centerIn: parent; text: "−"; font.pixelSize: 12; color: Theme.fg }
+                            MouseArea {
+                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    gameRoot.autoRepeatMs = Math.min(250, gameRoot.autoRepeatMs + (gameRoot.autoRepeatMs < 20 ? 3 : 10));
+                                    gameRoot.forceActiveFocus();
+                                }
+                            }
+                        }
+                        Rectangle {
+                            visible: gameRoot.autoRepeatEnabled
+                            Layout.preferredWidth: 24; Layout.preferredHeight: 22; radius: 6
+                            color: Qt.rgba(1, 1, 1, 0.08)
+                            Text { anchors.centerIn: parent; text: "+"; font.pixelSize: 12; color: Theme.fg }
+                            MouseArea {
+                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onClicked: {
+                                    gameRoot.autoRepeatMs = Math.max(1, gameRoot.autoRepeatMs - (gameRoot.autoRepeatMs <= 20 ? 3 : 10));
+                                    gameRoot.forceActiveFocus();
+                                }
+                            }
+                        }
+                        Rectangle {
+                            visible: gameRoot.autoRepeatEnabled
+                            Layout.preferredWidth: 34; Layout.preferredHeight: 22; radius: 6
+                            color: gameRoot.autoRepeatMs === 1 ? Theme.tertiary : Qt.rgba(1, 1, 1, 0.08)
+                            Text {
+                                anchors.centerIn: parent; text: "1ms"
+                                font.family: Theme.fontFamily; font.pixelSize: 8; font.bold: true
+                                color: gameRoot.autoRepeatMs === 1 ? "#0d1117" : Theme.fg
+                            }
+                            MouseArea {
+                                anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onClicked: { gameRoot.autoRepeatMs = 1; gameRoot.forceActiveFocus(); }
+                            }
+                        }
+                    }
+
                     // Bottom row: Speed - / +
                     RowLayout {
                         Layout.fillWidth: true
@@ -1086,7 +1396,7 @@ Rectangle {
                             MouseArea {
                                 anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                                 onClicked: {
-                                    gameRoot.manualSpeedOffset = Math.min(14, gameRoot.manualSpeedOffset + 1);
+                                    gameRoot.manualSpeedOffset = gameRoot.manualSpeedOffset + 1;
                                     gameRoot.forceActiveFocus();
                                 }
                             }
@@ -1123,7 +1433,12 @@ Rectangle {
                             color: upM.pressed ? Theme.tertiary : Qt.rgba(Theme.tertiary.r, Theme.tertiary.g, Theme.tertiary.b, 0.18)
                             border.width: 1; border.color: Theme.tertiary
                             Text { anchors.centerIn: parent; text: "⤓"; font.pixelSize: 16; font.bold: true; color: upM.pressed ? "#0d1117" : Theme.tertiary }
-                            MouseArea { id: upM; anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { gameRoot.instantSoftDrop(); gameRoot.forceActiveFocus(); } }
+                            MouseArea {
+                                id: upM; anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onPressed: { gameRoot.startHoldAction("softFloor"); gameRoot.forceActiveFocus(); }
+                                onReleased: gameRoot.stopHoldAction("softFloor")
+                                onCanceled: gameRoot.stopHoldAction("softFloor")
+                            }
                         }
                         Item { Layout.preferredWidth: 44; Layout.preferredHeight: 44 }
 
@@ -1132,16 +1447,10 @@ Rectangle {
                             color: leftM.pressed ? Theme.primary : Qt.rgba(1, 1, 1, 0.08)
                             Text { anchors.centerIn: parent; text: "◀"; font.pixelSize: 15; color: leftM.pressed ? "#0d1117" : Theme.fg }
                             MouseArea {
-                                id: leftM
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onPressed: {
-                                    gameRoot.heldDir = -1;
-                                    gameRoot.moveHorizontal(-1);
-                                    dasTimer.restart();
-                                    gameRoot.forceActiveFocus();
-                                }
-                                onReleased: { gameRoot.heldDir = 0; dasTimer.stop(); arrTimer.stop(); }
+                                id: leftM; anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onPressed: { gameRoot.startHoldAction("left"); gameRoot.forceActiveFocus(); }
+                                onReleased: gameRoot.stopHoldAction("left")
+                                onCanceled: gameRoot.stopHoldAction("left")
                             }
                         }
                         Rectangle {
@@ -1154,16 +1463,10 @@ Rectangle {
                             color: rightM.pressed ? Theme.primary : Qt.rgba(1, 1, 1, 0.08)
                             Text { anchors.centerIn: parent; text: "▶"; font.pixelSize: 15; color: rightM.pressed ? "#0d1117" : Theme.fg }
                             MouseArea {
-                                id: rightM
-                                anchors.fill: parent
-                                cursorShape: Qt.PointingHandCursor
-                                onPressed: {
-                                    gameRoot.heldDir = 1;
-                                    gameRoot.moveHorizontal(1);
-                                    dasTimer.restart();
-                                    gameRoot.forceActiveFocus();
-                                }
-                                onReleased: { gameRoot.heldDir = 0; dasTimer.stop(); arrTimer.stop(); }
+                                id: rightM; anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onPressed: { gameRoot.startHoldAction("right"); gameRoot.forceActiveFocus(); }
+                                onReleased: gameRoot.stopHoldAction("right")
+                                onCanceled: gameRoot.stopHoldAction("right")
                             }
                         }
 
@@ -1172,7 +1475,12 @@ Rectangle {
                             Layout.preferredWidth: 44; Layout.preferredHeight: 44; radius: 10
                             color: downM.pressed ? Theme.primary : Qt.rgba(1, 1, 1, 0.08)
                             Text { anchors.centerIn: parent; text: "▼"; font.pixelSize: 15; color: downM.pressed ? "#0d1117" : Theme.fg }
-                            MouseArea { id: downM; anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { gameRoot.stepDown(true); gameRoot.forceActiveFocus(); } }
+                            MouseArea {
+                                id: downM; anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onPressed: { gameRoot.startHoldAction("down"); gameRoot.forceActiveFocus(); }
+                                onReleased: gameRoot.stopHoldAction("down")
+                                onCanceled: gameRoot.stopHoldAction("down")
+                            }
                         }
                         Item { Layout.preferredWidth: 44; Layout.preferredHeight: 44 }
                     }
@@ -1191,14 +1499,24 @@ Rectangle {
                             color: rotLM.pressed ? Theme.primary : Qt.rgba(Theme.primary.r, Theme.primary.g, Theme.primary.b, 0.18)
                             border.width: 1; border.color: Theme.primary
                             Text { anchors.centerIn: parent; text: "↺ Z (CCW)"; font.family: Theme.fontFamily; font.pixelSize: 11; font.bold: true; color: rotLM.pressed ? "#0d1117" : Theme.fg }
-                            MouseArea { id: rotLM; anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { gameRoot.rotateActive(-1); gameRoot.forceActiveFocus(); } }
+                            MouseArea {
+                                id: rotLM; anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onPressed: { gameRoot.startHoldAction("rotL"); gameRoot.forceActiveFocus(); }
+                                onReleased: gameRoot.stopHoldAction("rotL")
+                                onCanceled: gameRoot.stopHoldAction("rotL")
+                            }
                         }
                         Rectangle {
                             Layout.preferredWidth: 94; Layout.preferredHeight: 42; radius: 10
                             color: rotRM.pressed ? Theme.primary : Qt.rgba(Theme.primary.r, Theme.primary.g, Theme.primary.b, 0.18)
                             border.width: 1; border.color: Theme.primary
                             Text { anchors.centerIn: parent; text: "↻ X (CW)"; font.family: Theme.fontFamily; font.pixelSize: 11; font.bold: true; color: rotRM.pressed ? "#0d1117" : Theme.fg }
-                            MouseArea { id: rotRM; anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { gameRoot.rotateActive(1); gameRoot.forceActiveFocus(); } }
+                            MouseArea {
+                                id: rotRM; anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                onPressed: { gameRoot.startHoldAction("rotR"); gameRoot.forceActiveFocus(); }
+                                onReleased: gameRoot.stopHoldAction("rotR")
+                                onCanceled: gameRoot.stopHoldAction("rotR")
+                            }
                         }
                         Rectangle {
                             Layout.preferredWidth: 94; Layout.preferredHeight: 42; radius: 10

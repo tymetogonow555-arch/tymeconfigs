@@ -138,7 +138,7 @@ ShellRoot {
             subtitle: "Capture region and annotate/save",
             keywords: "screenshot grim slurp satty capture",
             accentColor: "",
-            run: () => execDetached(`sh -c '[ -x "${scriptsDir}/satty-shot.sh" ] && "${scriptsDir}/satty-shot.sh" || "${fallbackScriptsDir}/satty-shot.sh"'`)
+            run: () => execDetached(`sleep 0.3 && { [ -x "${scriptsDir}/satty-shot.sh" ] && "${scriptsDir}/satty-shot.sh" || "${fallbackScriptsDir}/satty-shot.sh"; }`)
         },
         {
             id: "win-picker",
@@ -148,7 +148,7 @@ ShellRoot {
             subtitle: "Pick pixel color and copy hex to clipboard",
             keywords: "color picker hyprpicker hex copy",
             accentColor: "",
-            run: () => execDetached("hyprpicker -a")
+            run: () => execDetached("sleep 0.3 && hyprpicker -a")
         },
 
         // Theme switching

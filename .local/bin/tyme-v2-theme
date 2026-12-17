@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Sync accents and wallpapers across Hyprland, Quickshell v2, Kitty, and tymevim."""
+"""Sync accents and wallpapers across Hyprland, Quickshell v2, Kitty, and tymevim without launching v1 daemons."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ if not V2_CFG.exists():
 STATE_JSON = STATE / "tyme-theme-v2.json"
 PROFILE_FILE = STATE / "tyme-config-profile"
 TYME_THEME_BIN = HOME / ".local/bin/tyme-theme"
+ENV_FILE = HOME / ".local/share/tyme-theme.env"
 
 THEMES = {
     "blue": {
@@ -69,6 +70,45 @@ THEMES = {
 }
 
 
+def _hex_to_rgb_tuple(hx: str) -> tuple[int, int, int]:
+    h = hx.lstrip("#")
+    return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+
+
+def _hex_to_rgb_csv(hx: str) -> str:
+    r, g, b = _hex_to_rgb_tuple(hx)
+    return f"{r}, {g}, {b}"
+
+
+def _blend_rgb(c1: str, c2: str, ratio: float) -> tuple[int, int, int]:
+    r1, g1, b1 = _hex_to_rgb_tuple(c1)
+    r2, g2, b2 = _hex_to_rgb_tuple(c2)
+    return (
+        round(r1 + (r2 - r1) * ratio),
+        round(g1 + (g2 - g1) * ratio),
+        round(b1 + (b2 - b1) * ratio),
+    )
+
+
+def _powerline_grad(primary: str, bg_deep: str) -> tuple[list[str], list[str]]:
+    ratios = (0.0, 0.35, 0.58, 0.78, 0.90)
+    hexs = []
+    semis = []
+    for ratio in ratios:
+        r, g, b = _blend_rgb(primary, bg_deep, ratio)
+        hexs.append(f"#{r:02x}{g:02x}{b:02x}")
+        semis.append(f"{r};{g};{b}")
+    return hexs, semis
+
+
+def active_profile() -> str:
+    if PROFILE_FILE.exists():
+        p = PROFILE_FILE.read_text().strip()
+        if p:
+            return p
+    return "tymeconfig-v2"
+
+
 def load_state() -> dict:
     data = {
         "themeKey": "blue",
@@ -81,23 +121,47 @@ def load_state() -> dict:
         "fg": "#e6edf3",
         "fgMuted": "#7d8590",
         "wallpaper": str(V2_CFG / "images/wallpaperv1.png"),
-        "activeProfile": "tymeconfig-v2",
+        "activeProfile": active_profile(),
     }
     if STATE_JSON.exists():
         try:
             data.update(json.loads(STATE_JSON.read_text()))
         except Exception:
             pass
-    if PROFILE_FILE.exists():
-        p = PROFILE_FILE.read_text().strip()
-        if p:
-            data["activeProfile"] = p
+    data["activeProfile"] = active_profile()
     return data
 
 
 def save_state(data: dict) -> None:
     STATE.mkdir(parents=True, exist_ok=True)
     STATE_JSON.write_text(json.dumps(data, indent=2) + "\n")
+
+
+def write_env_file(key: str, t: dict) -> None:
+    p, s, ter = t["primary"], t["secondary"], t["tertiary"]
+    bg, card, fg, muted = t["bgDeep"], t["bgCard"], t["fg"], t["fgMuted"]
+    _, semis = _powerline_grad(p, bg)
+    ph = p.lstrip("#")
+    bgh = bg.lstrip("#")
+    ENV_FILE.parent.mkdir(parents=True, exist_ok=True)
+    ENV_FILE.write_text(
+        f'TYME_THEME="{key}"\n'
+        f'TYME_RGB_1="{semis[0]}"\n'
+        f'TYME_RGB_2="{semis[1]}"\n'
+        f'TYME_RGB_3="{semis[2]}"\n'
+        f'TYME_RGB_4="{semis[3]}"\n'
+        f'TYME_RGB_5="{semis[4]}"\n'
+        f'TYME_PRIMARY="{p}"\n'
+        f'TYME_SECONDARY="{s}"\n'
+        f'TYME_BG_DEEP="{bg}"\n'
+        f'TYME_BG_CARD="{card}"\n'
+        f'TYME_FG="{fg}"\n'
+        f'TYME_FG_MUTED="{muted}"\n'
+        f'TYME_SLURP_BORDER="#{ph}ff"\n'
+        f'TYME_SLURP_BG="#{bgh}55"\n'
+        f'TYME_SLURP_SEL="#{ph}22"\n'
+        f'export FZF_DEFAULT_OPTS="--color=bg+:{card},bg:{bg},spinner:{ter},hl:{p},fg:{fg},header:{s},info:{s},pointer:{p},marker:{ter},fg+:{fg},prompt:{p},hl+:{p},border:{p}"\n'
+    )
 
 
 def apply_hyprpaper(wallpaper: str) -> None:
@@ -137,6 +201,21 @@ def apply_hyprpaper(wallpaper: str) -> None:
         subprocess.Popen(["hyprpaper", "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
+def update_hyprlock(t: dict, wallpaper: str | None) -> None:
+    p_rgb = _hex_to_rgb_csv(t["primary"])
+    s_rgb = _hex_to_rgb_csv(t["secondary"])
+    for lock_file in (V2_CFG / "hyprlock.conf", CFG / "hypr/hyprlock.conf"):
+        if not lock_file.exists():
+            continue
+        txt = lock_file.read_text()
+        txt = re.sub(r"border_color = rgb\([^\)]+\)", f"border_color = rgb({p_rgb})", txt)
+        txt = re.sub(r"outer_color = rgb\([^\)]+\)", f"outer_color = rgb({p_rgb})", txt)
+        txt = re.sub(r"check_color = rgb\([^\)]+\)", f"check_color = rgb({s_rgb})", txt)
+        if wallpaper and Path(wallpaper).exists():
+            txt = re.sub(r"^(\s*path\s*=\s*).+$", rf"\g<1>{wallpaper}", txt, count=1, flags=re.M)
+        lock_file.write_text(txt)
+
+
 def write_v2_general_lua(t: dict) -> None:
     p = t["primary"].lstrip("#")
     s = t["secondary"].lstrip("#")
@@ -164,7 +243,7 @@ def write_v2_general_lua(t: dict) -> None:
 }})
 """
     (V2_CFG / "conf/general.lua").write_text(text)
-    if (CFG / "hypr/conf").exists():
+    if active_profile() == "tymeconfigs" and (CFG / "hypr/conf").exists():
         try:
             (CFG / "hypr/conf/general.lua").write_text(text)
         except Exception:
@@ -174,6 +253,7 @@ def write_v2_general_lua(t: dict) -> None:
 def write_kitty_and_nvim(t: dict) -> None:
     p, s, ter = t["primary"], t["secondary"], t["tertiary"]
     bg, card, fg, muted = t["bgDeep"], t["bgCard"], t["fg"], t["fgMuted"]
+    g_hex, _ = _powerline_grad(p, bg)
 
     kitty_theme = CFG / "kitty/current-theme.conf"
     if kitty_theme.parent.exists():
@@ -210,6 +290,14 @@ color6  {ter}
 color14 #5ce1ff
 color7  #c9d1d9
 color15 #f0f6fc
+
+# Dynamic Fish powerline slots (live-recolored on SIGUSR1)
+color200 {g_hex[0]}
+color201 {g_hex[1]}
+color202 {g_hex[2]}
+color203 {g_hex[3]}
+color204 {g_hex[4]}
+color205 {s}
 """
         )
         subprocess.run(["pkill", "-USR1", "-x", "kitty"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -230,8 +318,34 @@ color15 #f0f6fc
         )
 
 
+def build_matugen(wp: str | None) -> dict:
+    if not wp or not Path(wp).exists():
+        wp = str(V2_CFG / "images/wallpaperv1.png")
+    res = subprocess.run(
+        ["matugen", "image", "-j", "hex", "-m", "dark", "--source-color-index", "0", wp],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    cols = json.loads(res.stdout)["colors"]
+    return {
+        "themeKey": "wall",
+        "name": f"Matugen ({Path(wp).stem})",
+        "primary": cols["primary"]["dark"]["color"],
+        "secondary": cols["secondary"]["dark"]["color"],
+        "tertiary": cols["tertiary"]["dark"]["color"],
+        "bgDeep": cols["surface"]["dark"]["color"],
+        "bgCard": cols["surface_container"]["dark"]["color"],
+        "fg": cols["on_surface"]["dark"]["color"],
+        "fgMuted": cols["on_surface_variant"]["dark"]["color"],
+        "wallpaper": wp,
+    }
+
+
 def apply_theme(key: str, wall_override: str | None = None) -> int:
+    prof = active_profile()
     state = load_state()
+
     if key in THEMES:
         t = THEMES[key]
         state.update({
@@ -249,49 +363,30 @@ def apply_theme(key: str, wall_override: str | None = None) -> int:
             state["wallpaper"] = wall_override
         elif Path(t["wallpaper"]).exists():
             state["wallpaper"] = t["wallpaper"]
-        save_state(state)
+    elif key == "wall":
+        wp = wall_override or state.get("wallpaper")
+        state.update(build_matugen(wp))
+    else:
+        return 1
 
-        if TYME_THEME_BIN.exists():
-            subprocess.run([str(TYME_THEME_BIN), key], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    save_state(state)
+    write_env_file(key, state)
 
+    # Only invoke legacy v1 tyme-theme (which reloads Waybar/Eww/Mako) when v1 is actually active!
+    if prof == "tymeconfigs" and TYME_THEME_BIN.exists():
+        cmd = [str(TYME_THEME_BIN), key] + ([wall_override] if (key == "wall" and wall_override) else [])
+        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    else:
         write_v2_general_lua(state)
         write_kitty_and_nvim(state)
-        apply_hyprpaper(state["wallpaper"])
-        subprocess.run(["hyprctl", "reload"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        print(f"Applied {state['name']} ({state['primary']})")
-        return 0
-
-    if key == "wall":
-        if TYME_THEME_BIN.exists():
-            cmd = [str(TYME_THEME_BIN), "wall"] + ([wall_override] if wall_override else [])
-            subprocess.run(cmd, check=False)
-        env_file = HOME / ".local/share/tyme-theme.env"
-        if env_file.exists():
-            txt = env_file.read_text()
-            for env_k, json_k in [
-                ("TYME_PRIMARY", "primary"),
-                ("TYME_SECONDARY", "secondary"),
-                ("TYME_BG_DEEP", "bgDeep"),
-                ("TYME_BG_CARD", "bgCard"),
-                ("TYME_FG", "fg"),
-                ("TYME_FG_MUTED", "fgMuted"),
-            ]:
-                m = re.search(rf'^{env_k}="([^"]+)"', txt, flags=re.M)
-                if m:
-                    state[json_k] = m.group(1)
-        state["themeKey"] = "wall"
-        state["name"] = "Matugen"
-        if wall_override:
-            state["wallpaper"] = wall_override
-        save_state(state)
-        write_v2_general_lua(state)
-        write_kitty_and_nvim(state)
+        update_hyprlock(state, state.get("wallpaper"))
         if state.get("wallpaper"):
             apply_hyprpaper(state["wallpaper"])
         subprocess.run(["hyprctl", "reload"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return 0
+        subprocess.run(["notify-send", "Theme Switched", f"{state['name']} ({state['primary']})", "-t", "2000"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    return 1
+    print(f"Applied {state['name']} ({state['primary']})")
+    return 0
 
 
 def main() -> int:
@@ -309,15 +404,17 @@ def main() -> int:
         state["wallpaper"] = wp
         save_state(state)
         apply_hyprpaper(wp)
+        update_hyprlock(state, wp)
         return 0
     if arg == "menu":
-        if TYME_THEME_BIN.exists():
-            subprocess.run([str(TYME_THEME_BIN), "menu"], check=False)
-            # Re-sync from tyme-theme.env
-            cur_file = STATE / "tyme-theme"
-            if cur_file.exists():
-                k = cur_file.read_text().strip()
-                return apply_theme(k if k in THEMES else "wall")
+        choice = subprocess.run(
+            ["rofi", "-dmenu", "-i", "-p", " Theme"],
+            input="blue • Dodger Blue\ngreen • Cyber Emerald\npurple • Neon Violet\nred • Crimson Red\nwall • Matugen Wallpaper\n",
+            text=True,
+            capture_output=True,
+        )
+        if choice.returncode == 0 and choice.stdout.strip():
+            return apply_theme(choice.stdout.strip().split()[0])
         return 0
 
     wall_arg = sys.argv[2] if len(sys.argv) >= 3 else None

@@ -34,6 +34,7 @@ hl.bind("ALT + Shift_R", hl.dsp.exec_cmd("/home/tyme/.config/waybar/scripts/lang
 hl.bind("SHIFT + Alt_R", hl.dsp.exec_cmd("/home/tyme/.config/waybar/scripts/language.sh next"))
 
 -- Universal Command Palette & 3-Way Switcher (v1 / v2 / Caelestia)
+hl.unbind("SUPER + Minus")
 hl.bind("SUPER + Minus", hl.dsp.exec_cmd("/home/tyme/.local/bin/tyme-palette"))
 
 -- Lock screen on startup once Caelestia shell IPC is ready

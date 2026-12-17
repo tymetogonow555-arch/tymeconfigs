@@ -338,6 +338,7 @@ Rectangle {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 30
                         radius: 8
+                        clip: true
                         color: Qt.rgba(0, 0, 0, 0.30)
                         border.width: 1
                         border.color: noteInput.activeFocus ? Theme.primary : Theme.glassMutedBorder
@@ -348,6 +349,8 @@ Rectangle {
                             anchors.leftMargin: 8
                             anchors.rightMargin: 8
                             verticalAlignment: TextInput.AlignVCenter
+                            clip: true
+                            selectByMouse: true
                             font.family: Theme.fontFamily
                             font.pixelSize: 11
                             color: Theme.fg
@@ -356,6 +359,7 @@ Rectangle {
                             Text {
                                 anchors.fill: parent
                                 verticalAlignment: Text.AlignVCenter
+                                elide: Text.ElideRight
                                 text: "Quick note / event..."
                                 font.family: Theme.fontFamily
                                 font.pixelSize: 10

@@ -121,6 +121,19 @@ ensure_v2_links() {
     link_item "$XDG_CONFIG_HOME/tymeconfig/quickshell" "$XDG_CONFIG_HOME/quickshell/tymeconfig"
 }
 
+wait_for_notifications() {
+    if ! command -v busctl >/dev/null 2>&1; then
+        return 0
+    fi
+    local _
+    for _ in $(seq 1 20); do
+        if busctl --user list --no-pager 2>/dev/null | grep -q '^org\.freedesktop\.Notifications[[:space:]]\+[0-9]'; then
+            return 0
+        fi
+        sleep 0.1
+    done
+}
+
 notify_user() {
     local urgency="$1" title="$2" body="$3"
     if command -v notify-send >/dev/null 2>&1; then
@@ -174,19 +187,7 @@ start_v1_daemons() {
 
 start_v2_daemons() {
     ensure_v2_links
-    if ! pgrep -f 'tymeconfig/quickshell/shell\.qml' >/dev/null 2>&1; then
-        setsid -f quickshell -d -p "$QS_V2_SHELL" >/tmp/tymeconfig-v2-qs.log 2>&1 </dev/null
-    fi
-    pgrep -x hyprpaper >/dev/null 2>&1 || setsid -f hyprpaper -c "$XDG_CONFIG_HOME/tymeconfig/hyprpaper.conf" >/dev/null 2>&1 </dev/null
-    pgrep -x hypridle >/dev/null 2>&1 || setsid -f hypridle -c "$XDG_CONFIG_HOME/tymeconfig/hypridle.conf" >/dev/null 2>&1 </dev/null
-    pgrep -f '/.local/bin/tyme-sfx-daemon' >/dev/null 2>&1 || setsid -f /home/tyme/.local/bin/tyme-sfx-daemon >/dev/null 2>&1 </dev/null
-    pgrep -f 'tymeconfig/scripts/kitty\.sh' >/dev/null 2>&1 || setsid -f "$XDG_CONFIG_HOME/tymeconfig/scripts/kitty.sh" >/dev/null 2>&1 </dev/null
-    if [[ -x /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 ]]; then
-        pgrep -f polkit-gnome-authentication-agent-1 >/dev/null 2>&1 || setsid -f /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 >/dev/null 2>&1 </dev/null
-    fi
-    if command -v fcitx5 >/dev/null 2>&1; then
-        pgrep -x fcitx5 >/dev/null 2>&1 || setsid -f fcitx5 -d >/dev/null 2>&1 </dev/null
-    fi
+    "$XDG_CONFIG_HOME/tymeconfig/scripts/autostart.sh" --no-lock
 }
 
 start_caelestia_daemons() {
@@ -279,9 +280,17 @@ switch_to() {
         sleep 0.2
         exec 9>&-
         case "$target" in
-            tymeconfig-v2)    start_v2_daemons ;;
-            tymeconfigs)      start_v1_daemons ;;
-            caelestiaconfigs) start_caelestia_daemons ;;
+            tymeconfig-v2)
+                start_v2_daemons
+                wait_for_notifications
+                ;;
+            tymeconfigs)
+                start_v1_daemons
+                ;;
+            caelestiaconfigs)
+                start_caelestia_daemons
+                wait_for_notifications
+                ;;
         esac
         notify_user low "Desktop Profile" "Switched to $(profile_label "$target")"
     fi

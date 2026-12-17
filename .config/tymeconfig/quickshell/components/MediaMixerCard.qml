@@ -21,10 +21,20 @@ Rectangle {
         return `${m}:${String(r).padStart(2, "0")}`;
     }
 
-    ColumnLayout {
+    Flickable {
+        id: mixerFlick
         anchors.fill: parent
         anchors.margins: 14
-        spacing: 8
+        contentWidth: width
+        contentHeight: mixerCol.implicitHeight
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+        ColumnLayout {
+            id: mixerCol
+            width: mixerFlick.width
+            spacing: 8
 
         RowLayout {
             Layout.fillWidth: true
@@ -221,10 +231,121 @@ Rectangle {
             }
         }
 
+        // Microphone Volume + Input Device Selector
+        ColumnLayout {
+            Layout.fillWidth: true
+            spacing: 5
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 8
+                Rectangle {
+                    Layout.preferredWidth: 26; Layout.preferredHeight: 26; radius: 7
+                    color: Qt.rgba(Theme.tertiary.r, Theme.tertiary.g, Theme.tertiary.b, 0.16)
+                    Text {
+                        anchors.centerIn: parent
+                        text: MediaAudioService.sourceMuted ? "" : ""
+                        font.family: Theme.fontFamily
+                        font.pixelSize: 13
+                        color: MediaAudioService.sourceMuted ? Theme.danger : Theme.tertiary
+                    }
+                    MouseArea {
+                        anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                        onClicked: MediaAudioService.toggleSourceMute()
+                    }
+                }
+                Text {
+                    text: "Mic"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 11
+                    font.bold: true
+                    color: Theme.fg
+                }
+                Slider {
+                    Layout.fillWidth: true
+                    from: 0
+                    to: 1.4
+                    value: MediaAudioService.sourceVolume
+                    onMoved: MediaAudioService.setSourceVolume(value)
+                }
+                Text {
+                    Layout.preferredWidth: 36
+                    horizontalAlignment: Text.AlignRight
+                    text: `${Math.round(MediaAudioService.sourceVolume * 100)}%`
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 10
+                    color: Theme.tertiary
+                }
+            }
+
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: 6
+
+                Text {
+                    text: "Choose Mic:"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 10
+                    font.bold: true
+                    color: Theme.fgMuted
+                }
+
+                Text {
+                    visible: MediaAudioService.sources.length === 0
+                    text: "No microphones detected"
+                    font.family: Theme.fontFamily
+                    font.pixelSize: 9
+                    color: Theme.fgMuted
+                }
+            }
+
+            Flow {
+                Layout.fillWidth: true
+                spacing: 5
+                visible: MediaAudioService.sources.length > 0
+                Repeater {
+                    model: MediaAudioService.sources
+                    delegate: Rectangle {
+                        required property var modelData
+                        readonly property bool active: MediaAudioService.source && MediaAudioService.source.id === modelData.id
+                        visible: !(modelData.name && modelData.name.indexOf(".monitor") !== -1)
+                        height: 24
+                        width: Math.min(220, micLbl.implicitWidth + 16)
+                        radius: 6
+                        clip: true
+                        color: active ? Theme.tertiary : (micHover.containsMouse ? Qt.rgba(1, 1, 1, 0.12) : Qt.rgba(1, 1, 1, 0.06))
+                        border.width: 1
+                        border.color: active ? Theme.tertiary : Theme.glassMutedBorder
+                        Text {
+                            id: micLbl
+                            anchors.fill: parent
+                            anchors.leftMargin: 8
+                            anchors.rightMargin: 8
+                            verticalAlignment: Text.AlignVCenter
+                            elide: Text.ElideRight
+                            text: (active ? "● " : "") + (modelData.description || modelData.name || "Mic")
+                            font.family: Theme.fontFamily
+                            font.pixelSize: 9
+                            font.bold: active
+                            color: active ? "#0d1117" : Theme.fg
+                        }
+                        MouseArea {
+                            id: micHover
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: MediaAudioService.setAudioSource(modelData)
+                        }
+                    }
+                }
+            }
+        }
+
         // Per-Application PipeWire Stream Sliders
         ListView {
             Layout.fillWidth: true
-            Layout.fillHeight: true
+            Layout.preferredHeight: Math.max(48, contentHeight)
+            interactive: false
             clip: true
             spacing: 4
             model: MediaAudioService.streams
@@ -289,6 +410,7 @@ Rectangle {
                     }
                 }
             }
+        }
         }
     }
 }

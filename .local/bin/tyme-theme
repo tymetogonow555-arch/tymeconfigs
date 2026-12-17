@@ -1698,6 +1698,17 @@ def signal_live_wrappers() -> None:
             entry.unlink(missing_ok=True)
 
 
+def _is_v1_active() -> bool:
+    pf = Path(os.environ.get("XDG_STATE_HOME", HOME / ".local/state")) / "tyme-config-profile"
+    if pf.exists():
+        val = pf.read_text().strip()
+        if val in ("tymeconfig-v2", "caelestiaconfigs"):
+            return False
+    if subprocess.run(["pgrep", "-f", "tymeconfig/quickshell/shell.qml"], stdout=subprocess.DEVNULL).returncode == 0:
+        return False
+    return True
+
+
 def reload_live(t: dict, wallpaper_path: str | None) -> None:
     run_quiet(["hyprctl", "reload"])
     if wallpaper_path:
@@ -1708,24 +1719,26 @@ def reload_live(t: dict, wallpaper_path: str | None) -> None:
             run_quiet(["hyprctl", "dispatch", 'hl.dsp.exec_cmd("hyprpaper -c /home/tyme/.config/hypr/hyprpaper.conf")'])
     run_quiet(["pkill", "-USR1", "-x", "kitty"])
     signal_live_wrappers()
-    run_quiet(["makoctl", "reload"])
-    run_quiet(["eww", "reload"])
-    cur_drum = Path("/tmp/tyme-drumcat/current_dir")
-    if cur_drum.exists():
-        run_quiet(["eww", "update", f"drumcat_frame={cur_drum.read_text().strip()}/idle.svg"])
     run_quiet(["/home/tyme/.local/bin/tyme-sfx", "theme"])
     if subprocess.run(["pgrep", "-x", "tmux"], stdout=subprocess.DEVNULL).returncode == 0:
         run_quiet(["tmux", "source-file", str(CFG / "tmux/theme.conf")])
-    if subprocess.run(["pgrep", "-x", "waybar"], stdout=subprocess.DEVNULL).returncode == 0:
-        # Waybar reloads CSS in-place via reload_style_on_change without flashing; RTMIN+8 refreshes custom/theme-toggle.
-        run_quiet(["pkill", "-RTMIN+8", "-x", "waybar"])
-    else:
-        run_quiet(["hyprctl", "dispatch", 'hl.dsp.exec_cmd("waybar >/tmp/waybar-top.log 2>&1")'])
-        run_quiet([
-            "hyprctl",
-            "dispatch",
-            'hl.dsp.exec_cmd("waybar -c /home/tyme/.config/waybar/sidebar.jsonc -s /home/tyme/.config/waybar/sidebar.css >/tmp/waybar-side.log 2>&1")',
-        ])
+
+    if _is_v1_active():
+        run_quiet(["makoctl", "reload"])
+        run_quiet(["eww", "reload"])
+        cur_drum = Path("/tmp/tyme-drumcat/current_dir")
+        if cur_drum.exists():
+            run_quiet(["eww", "update", f"drumcat_frame={cur_drum.read_text().strip()}/idle.svg"])
+        if subprocess.run(["pgrep", "-x", "waybar"], stdout=subprocess.DEVNULL).returncode == 0:
+            # Waybar reloads CSS in-place via reload_style_on_change without flashing; RTMIN+8 refreshes custom/theme-toggle.
+            run_quiet(["pkill", "-RTMIN+8", "-x", "waybar"])
+        else:
+            run_quiet(["hyprctl", "dispatch", 'hl.dsp.exec_cmd("waybar >/tmp/waybar-top.log 2>&1")'])
+            run_quiet([
+                "hyprctl",
+                "dispatch",
+                'hl.dsp.exec_cmd("waybar -c /home/tyme/.config/waybar/sidebar.jsonc -s /home/tyme/.config/waybar/sidebar.css >/tmp/waybar-side.log 2>&1")',
+            ])
     msg = f"Active rice: {t['name']} ({t['primary']})"
     if not wallpaper_path:
         msg += f" — add {Path(t['wallpaper']).name} to ~/.config/hypr/images/"

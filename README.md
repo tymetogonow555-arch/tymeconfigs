@@ -1,8 +1,14 @@
-# tymeconfigs (v2.0)
+# tymeconfigs (v2.1)
 
-Unified 3-way Arch Linux + Hyprland desktop suite bundling **`tymeconfig v2`** (Quickshell / QML), **`tymeconfig v1`** (dual Waybar + Eww hover panels), and **`Caelestia Shell`** (`caelestiaconfigs`) with seamless live switching, a universal `Super + -` glassmorphic command palette, and an interactive `Super + D` tabbed dashboard with built-in Tetris.
+Unified 3-way Arch Linux + Hyprland desktop suite bundling **`tymeconfig v2`** (Quickshell / QML), **`tymeconfig v1`** (dual Waybar + Eww hover panels), and **`Caelestia Shell`** (`caelestiaconfigs`) with seamless live switching, a universal `Super + -` glassmorphic command palette, and an interactive `Super + D` tabbed dashboard with Games and VMs.
 
-## What's New in `v2.0`
+## What's New in `v2.1`
+
+- **Games Hub (`GamesHubCard.qml`)**: Interactive **Tetris** + **3D Rubik's Cube** (`RubiksCubeCard.qml`, `RubiksCube3DView.qml`, `CubeLogic.js`, `ScrambleNet2D.qml`) inside the `Super + D` dashboard.
+- **VMs Tab (`VMsCard.qml`)**: Integrated QEMU/KVM VM manager (`vm-manager.py`, `vm-console-bridge.py`, `vm-clone-pc.sh`, `vm-build-secret-hypr.sh`) in the dashboard.
+- **Dashboard, Palette & Profile Switcher Polish**: Updated `DashboardDrawer.qml`, `CalendarCard.qml`, `MediaMixerCard.qml`, `tyme-palette`, `tyme-theme`, `tyme-v2-theme`, `tyme-config-switch` (with `restore` on login in `.bash_profile`), `autostart.sh`, and `Caelestia Shell` (`keybinds.lua`, `hypr-user.lua`).
+
+## What's in `v2.0`
 
 - **Unified 3-Way Desktop Architecture (`tyme-config-switch`)**: Switch cleanly between `tymeconfig v2` (Quickshell), `tymeconfig v1` (Waybar + Eww), and `Caelestia Shell` with reboot-persistent profile state (`~/.local/state/tyme-config-profile`).
 - **Modular Lua Hyprland Configs (`~/.config/tymeconfig/`)**: `hyprland.lua` + `conf/*.lua` using `hl.bind` / `hl.config` / `hl.layer_rule` / `hl.window_rule` syntax (`Super + K` removed across all three profiles).
@@ -16,11 +22,12 @@ Unified 3-way Arch Linux + Hyprland desktop suite bundling **`tymeconfig v2`** (
 
 ## Release Assets
 
-Download `v2.0.zip` from the **[v2.0 Release](https://github.com/tymetogonow555-arch/tymeconfigs/releases/tag/v2.0)** (sanitized bundle with no sensitive files, tokens, caches, or browser profiles).
+Download `v2.1.zip` from the **[v2.1 Release](https://github.com/tymetogonow555-arch/tymeconfigs/releases/tag/v2.1)** (sanitized bundle with no sensitive files, tokens, caches, or browser profiles).
 
 | File | Contents |
 | --- | --- |
-| `v2.0.zip` | Sanitized `.config/` (including `tymeconfig` v2 + `v1`), `.local/bin/`, `.local/share/config-profiles/` (`tymeconfig-v2`, `tymeconfigs`, `caelestiaconfigs`), `.bashrc`, `.bash_profile`, `.gtkrc-2.0`. |
+| `v2.1.zip` | Sanitized `.config/` (including `tymeconfig` v2 + `v1`), `.local/bin/`, `.local/share/config-profiles/` (`tymeconfig-v2`, `tymeconfigs`, `caelestiaconfigs`), `.bashrc`, `.bash_profile`, `.gtkrc-2.0`. |
+| `v2.0.zip` (`v2.0`) | Previous `v2.0` 3-way suite bundle. |
 | `v1.1.zip` (`v1.1`) | Previous `v1.1` Waybar + Eww bundle. |
 | `archisov1.zip` (`v1`) | Archived `archlinux-2026.12.01-x86_64.iso` installer image. |
 
@@ -47,10 +54,10 @@ Optional AUR packages (including Caelestia Shell for the 3rd profile):
 yay -S --needed caelestia-shell caelestia-cli bibata-cursor-theme cmatrix tty-clock google-chrome
 ```
 
-## Install `v2.0`
+## Install `v2.1`
 
 ```bash
-unzip -o v2.0.zip -d "$HOME"
+unzip -o v2.1.zip -d "$HOME"
 chmod +x ~/.local/bin/tyme-* ~/.local/bin/eww ~/.local/bin/btop ~/.local/bin/cmatrix ~/.local/bin/tty-clock \
   ~/.local/bin/caelestiaconfigs ~/.local/bin/tymeconfigs \
   ~/.local/share/config-profiles/tymeconfig-v2/install.sh \

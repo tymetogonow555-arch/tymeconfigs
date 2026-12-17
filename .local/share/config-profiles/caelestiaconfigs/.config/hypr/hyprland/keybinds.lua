@@ -220,6 +220,3 @@ create_bind(
         " -a 'Shell' -A 'Test1=I got it!' -A 'Test2=Another action'"
     )
 )
-
--- Universal Command Palette & 3-Way Switcher (v1 / v2 / Caelestia)
-create_bind("SUPER + Minus", hl.dsp.exec_cmd("/home/tyme/.local/bin/tyme-palette"))

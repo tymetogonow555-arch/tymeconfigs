@@ -1,8 +1,16 @@
-# tymeconfigs (v2.1)
+# tymeconfigs (v2.2)
 
 Unified 3-way Arch Linux + Hyprland desktop suite bundling **`tymeconfig v2`** (Quickshell / QML), **`tymeconfig v1`** (dual Waybar + Eww hover panels), and **`Caelestia Shell`** (`caelestiaconfigs`) with seamless live switching, a universal `Super + -` glassmorphic command palette, and an interactive `Super + D` tabbed dashboard with Games and VMs.
 
-## What's New in `v2.1`
+## What's New in `v2.2`
+
+- **AI Studio (`AiStudioCard.qml`, `ai-studio.py`)**: Local Numpy Neural LM trainer and interactive chat inside the `Super + D` dashboard.
+- **Screen Recorder (`ScreenRecorderCard.qml`, `screen-recorder.py`)**: Integrated screen recording and 60s replay buffer controls in the dashboard.
+- **Soundfcker (`SoundfckerCard.qml`, `soundfcker-ctl.py`, `soundfcker-daemon.py`)**: Dashboard audio effects/routing card paired with updated `tyme-sfx-daemon` (`soundfcker-monitor` + `STATE_HW_SINK` tracking).
+- **Mouse5 Scroll-Click & Workspace Scroll (`scroll-click.py`, `scroll-click-toggle.sh`)**: Autostarted scroll-click daemon plus zero-delay `Super + mouse_down/mouse_up` workspace switching.
+- **UI & Profile Polish**: Updated `DashboardDrawer.qml`, `TopBar.qml`, `BarPopouts.qml`, `MediaAudioService.qml`, `palette/shell.qml`, `animations.lua`, `binds.lua`, and `v1` `nvim` `ftdetect/` + `syntax/`.
+
+## What's in `v2.1`
 
 - **Games Hub (`GamesHubCard.qml`)**: Interactive **Tetris** + **3D Rubik's Cube** (`RubiksCubeCard.qml`, `RubiksCube3DView.qml`, `CubeLogic.js`, `ScrambleNet2D.qml`) inside the `Super + D` dashboard.
 - **VMs Tab (`VMsCard.qml`)**: Integrated QEMU/KVM VM manager (`vm-manager.py`, `vm-console-bridge.py`, `vm-clone-pc.sh`, `vm-build-secret-hypr.sh`) in the dashboard.
@@ -22,11 +30,12 @@ Unified 3-way Arch Linux + Hyprland desktop suite bundling **`tymeconfig v2`** (
 
 ## Release Assets
 
-Download `v2.1.zip` from the **[v2.1 Release](https://github.com/tymetogonow555-arch/tymeconfigs/releases/tag/v2.1)** (sanitized bundle with no sensitive files, tokens, caches, or browser profiles).
+Download `v2.2.zip` from the **[v2.2 Release](https://github.com/tymetogonow555-arch/tymeconfigs/releases/tag/v2.2)** (sanitized bundle with no sensitive files, tokens, caches, or browser profiles).
 
 | File | Contents |
 | --- | --- |
-| `v2.1.zip` | Sanitized `.config/` (including `tymeconfig` v2 + `v1`), `.local/bin/`, `.local/share/config-profiles/` (`tymeconfig-v2`, `tymeconfigs`, `caelestiaconfigs`), `.bashrc`, `.bash_profile`, `.gtkrc-2.0`. |
+| `v2.2.zip` | Sanitized `.config/` (including `tymeconfig` v2 + `v1`), `.local/bin/`, `.local/share/config-profiles/` (`tymeconfig-v2`, `tymeconfigs`, `caelestiaconfigs`), `.bashrc`, `.bash_profile`, `.gtkrc-2.0`. |
+| `v2.1.zip` (`v2.1`) | Previous `v2.1` Games Hub + VMs bundle. |
 | `v2.0.zip` (`v2.0`) | Previous `v2.0` 3-way suite bundle. |
 | `v1.1.zip` (`v1.1`) | Previous `v1.1` Waybar + Eww bundle. |
 | `archisov1.zip` (`v1`) | Archived `archlinux-2026.12.01-x86_64.iso` installer image. |
@@ -54,10 +63,10 @@ Optional AUR packages (including Caelestia Shell for the 3rd profile):
 yay -S --needed caelestia-shell caelestia-cli bibata-cursor-theme cmatrix tty-clock google-chrome
 ```
 
-## Install `v2.1`
+## Install `v2.2`
 
 ```bash
-unzip -o v2.1.zip -d "$HOME"
+unzip -o v2.2.zip -d "$HOME"
 chmod +x ~/.local/bin/tyme-* ~/.local/bin/eww ~/.local/bin/btop ~/.local/bin/cmatrix ~/.local/bin/tty-clock \
   ~/.local/bin/caelestiaconfigs ~/.local/bin/tymeconfigs \
   ~/.local/share/config-profiles/tymeconfig-v2/install.sh \

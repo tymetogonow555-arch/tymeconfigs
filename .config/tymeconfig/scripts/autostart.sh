@@ -42,6 +42,14 @@ if command -v fcitx5 >/dev/null 2>&1; then
     pgrep -x fcitx5 >/dev/null 2>&1 || setsid -f fcitx5 -d >/dev/null 2>&1 </dev/null
 fi
 
+# 60s Replay Clipper (Super + Delete)
+if command -v gpu-screen-recorder >/dev/null 2>&1; then
+    python3 "$CFG/scripts/screen-recorder.py" ensure-replay 60 >/dev/null 2>&1 </dev/null &
+fi
+
+# Mouse5 + Scroll Clicking daemon
+setsid -f python3 "$CFG/scripts/scroll-click.py" >/dev/null 2>&1 </dev/null
+
 # Virtual mic nodes (wait briefly for pipewire-pulse on early boot)
 (
     for _ in $(seq 1 20); do

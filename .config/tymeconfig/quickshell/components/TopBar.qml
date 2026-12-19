@@ -35,7 +35,7 @@ PanelWindow {
     readonly property var workspaceIds: {
         const ids = [1, 2, 3, 4, 5];
         for (const ws of HyprService.workspaces.values) {
-            if (ws.id > 5 && !ids.includes(ws.id))
+            if (ws.id > 5 && (ws.id === HyprService.activeWsId || HyprService.isOccupied(ws.id)) && !ids.includes(ws.id))
                 ids.push(ws.id);
         }
         ids.sort((a, b) => a - b);
@@ -46,19 +46,21 @@ PanelWindow {
         return item.mapToItem(bar.contentItem, item.width / 2, 0).x;
     }
 
-    Item {
+    RowLayout {
         anchors.fill: parent
         anchors.topMargin: 8
         anchors.leftMargin: 10
         anchors.rightMargin: 10
+        spacing: 8
 
         // LEFT CAPSULE: Arch/Tyme Launcher + Workspace Pills
         Rectangle {
             id: leftCapsule
-            anchors.left: parent.left
-            anchors.bottom: parent.bottom
-            height: 40
-            width: leftRow.implicitWidth + 16
+            Layout.preferredHeight: 40
+            Layout.alignment: Qt.AlignBottom
+            readonly property real maxLeftWidth: Math.max(180, parent.width - rightCapsule.width - Math.min(540, centerRow.implicitWidth + 24) - 24)
+            Layout.preferredWidth: Math.min(launcherBtn.width + 1 + 12 + wsRow.implicitWidth + 16, maxLeftWidth)
+            clip: true
             radius: 20
             color: Theme.glassBg
             border.width: 1.2
@@ -66,10 +68,15 @@ PanelWindow {
 
             RowLayout {
                 id: leftRow
-                anchors.centerIn: parent
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 8
+                anchors.rightMargin: 8
                 spacing: 6
 
                 Rectangle {
+                    id: launcherBtn
                     Layout.preferredWidth: 28
                     Layout.preferredHeight: 28
                     radius: 14
@@ -106,41 +113,66 @@ PanelWindow {
                     color: Theme.glassMutedBorder
                 }
 
-                Repeater {
-                    model: bar.workspaceIds
-                    delegate: Rectangle {
-                        required property int modelData
-                        readonly property bool isActive: HyprService.activeWsId === modelData
-                        readonly property bool isOccupied: HyprService.isOccupied(modelData)
+                Flickable {
+                    id: wsFlick
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 26
+                    contentWidth: wsRow.implicitWidth
+                    contentHeight: 26
+                    clip: true
+                    interactive: false
 
-                        Layout.preferredHeight: 26
-                        Layout.preferredWidth: isActive ? 34 : 26
-                        radius: 13
-                        color: isActive
-                            ? Theme.primary
-                            : (wsHover.containsMouse
-                                ? Qt.rgba(Theme.primary.r, Theme.primary.g, Theme.primary.b, 0.22)
-                                : (isOccupied ? Qt.rgba(1, 1, 1, 0.10) : "transparent"))
+                    Row {
+                        id: wsRow
+                        spacing: 6
 
-                        Behavior on Layout.preferredWidth { NumberAnimation { duration: 140 } }
+                        Repeater {
+                            model: bar.workspaceIds
+                            delegate: Rectangle {
+                                id: wsPill
+                                required property int modelData
+                                readonly property bool isActive: HyprService.activeWsId === modelData
+                                readonly property bool isOccupied: HyprService.isOccupied(modelData)
 
-                        Text {
-                            anchors.centerIn: parent
-                            text: String(modelData)
-                            font.family: Theme.fontFamily
-                            font.pixelSize: 11
-                            font.bold: isActive || isOccupied
-                            color: isActive ? "#0d1117" : (isOccupied ? Theme.fg : Theme.fgMuted)
-                        }
+                                height: 26
+                                width: isActive ? 34 : 26
+                                radius: 13
+                                color: isActive
+                                    ? Theme.primary
+                                    : (wsHover.containsMouse
+                                        ? Qt.rgba(Theme.primary.r, Theme.primary.g, Theme.primary.b, 0.22)
+                                        : (isOccupied ? Qt.rgba(1, 1, 1, 0.10) : "transparent"))
 
-                        MouseArea {
-                            id: wsHover
-                            anchors.fill: parent
-                            hoverEnabled: true
-                            cursorShape: Qt.PointingHandCursor
-                            onClicked: HyprService.focusWorkspace(modelData)
-                            onWheel: wheel => {
-                                HyprService.cycleWorkspace(wheel.angleDelta.y > 0 ? -1 : 1);
+                                Behavior on width { NumberAnimation { duration: 140 } }
+
+                                onIsActiveChanged: {
+                                    if (isActive) {
+                                        if (x < wsFlick.contentX)
+                                            wsFlick.contentX = x;
+                                        else if (x + width > wsFlick.contentX + wsFlick.width)
+                                            wsFlick.contentX = Math.max(0, x + width - wsFlick.width);
+                                    }
+                                }
+
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: String(modelData)
+                                    font.family: Theme.fontFamily
+                                    font.pixelSize: 11
+                                    font.bold: isActive || isOccupied
+                                    color: isActive ? "#0d1117" : (isOccupied ? Theme.fg : Theme.fgMuted)
+                                }
+
+                                MouseArea {
+                                    id: wsHover
+                                    anchors.fill: parent
+                                    hoverEnabled: true
+                                    cursorShape: Qt.PointingHandCursor
+                                    onClicked: HyprService.focusWorkspace(modelData)
+                                    onWheel: wheel => {
+                                        HyprService.cycleWorkspace(wheel.angleDelta.y > 0 ? -1 : 1);
+                                    }
+                                }
                             }
                         }
                     }
@@ -148,13 +180,17 @@ PanelWindow {
             }
         }
 
+        Item { Layout.fillWidth: true }
+
         // CENTER CAPSULE: Dynamic Media / Notification + Clock Pill (click opens Media/Notif popout)
         Rectangle {
             id: centerCapsule
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: parent.bottom
-            height: 40
-            width: Math.min(540, centerRow.implicitWidth + 24)
+            Layout.preferredHeight: 40
+            Layout.alignment: Qt.AlignBottom
+            Layout.preferredWidth: Math.min(540, centerRow.implicitWidth + 24)
+            Layout.maximumWidth: 540
+            Layout.minimumWidth: 140
+            clip: true
             radius: 20
             color: (bar.activePopoutName === "media" || centerHover.containsMouse)
                 ? Qt.rgba(Theme.bgCard.r, Theme.bgCard.g, Theme.bgCard.b, 0.94)
@@ -168,11 +204,17 @@ PanelWindow {
 
             RowLayout {
                 id: centerRow
-                anchors.centerIn: parent
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.verticalCenter: parent.verticalCenter
+                anchors.leftMargin: 12
+                anchors.rightMargin: 12
                 spacing: 10
 
                 RowLayout {
                     visible: centerCapsule.hasPlaying || centerCapsule.latestNotif !== null
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     spacing: 6
 
                     Rectangle {
@@ -202,6 +244,7 @@ PanelWindow {
                     }
 
                     Text {
+                        Layout.fillWidth: true
                         Layout.maximumWidth: 240
                         elide: Text.ElideRight
                         text: centerCapsule.hasPlaying
@@ -246,13 +289,14 @@ PanelWindow {
             }
         }
 
+        Item { Layout.fillWidth: true }
+
         // RIGHT CAPSULE: Lang + Wi-Fi + BT + Audio + BAT1 + Palette/Switch
         Rectangle {
             id: rightCapsule
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            height: 40
-            width: rightRow.implicitWidth + 16
+            Layout.preferredHeight: 40
+            Layout.alignment: Qt.AlignBottom
+            Layout.preferredWidth: rightRow.implicitWidth + 16
             radius: 20
             color: Theme.glassBg
             border.width: 1.2
@@ -298,7 +342,7 @@ PanelWindow {
                 Rectangle {
                     id: wifiPill
                     Layout.preferredHeight: 26
-                    Layout.preferredWidth: wifiTxt.implicitWidth + 14
+                    Layout.preferredWidth: Math.min(wifiTxt.implicitWidth, 140) + 14
                     radius: 13
                     color: bar.activePopoutName === "network"
                         ? Qt.rgba(Theme.primary.r, Theme.primary.g, Theme.primary.b, 0.25)
@@ -306,6 +350,8 @@ PanelWindow {
                     Text {
                         id: wifiTxt
                         anchors.centerIn: parent
+                        width: Math.min(implicitWidth, 140)
+                        elide: Text.ElideRight
                         text: SystemService.wifiEnabled
                             ? (SystemService.wifiSsid ? ` ${SystemService.wifiSsid}` : " On")
                             : "󰖪 Off"

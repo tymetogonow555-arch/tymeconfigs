@@ -45,9 +45,10 @@ hl.bind(mainMod .. " + UP", hl.dsp.focus({ direction = "u" }))
 hl.bind(mainMod .. " + DOWN", hl.dsp.focus({ direction = "d" }))
 hl.bind("ALT + TAB", hl.dsp.focus({ direction = "l" }))
 
--- Screenshot & Color Picker
+-- Screenshot, Clipper & Color Picker
 hl.bind("ALT + R", hl.dsp.exec_cmd("/usr/bin/hyprshot -m region"))
 hl.bind(mainMod .. " + SHIFT + S", hl.dsp.exec_cmd(home .. "/.config/tymeconfig/scripts/satty-shot.sh"))
+hl.bind(mainMod .. " + Delete", hl.dsp.exec_cmd("python3 " .. home .. "/.config/tymeconfig/scripts/screen-recorder.py clip 60"))
 
 -- Workspaces (Note: SUPER + K is intentionally scrapped)
 hl.bind(mainMod .. " + C", hl.dsp.exec_cmd(home .. "/.config/tymeconfig/scripts/workspace-jump.sh"))
@@ -56,6 +57,14 @@ for i = 1, 10 do
     hl.bind(mainMod .. " + " .. key, hl.dsp.focus({ workspace = i }))
     hl.bind(mainMod .. " + SHIFT + " .. key, hl.dsp.window.move({ workspace = i }))
 end
+hl.config({
+    binds = {
+        scroll_event_delay = 0,
+    },
+})
+
+hl.bind(mainMod .. " + mouse_down", hl.dsp.focus({ workspace = "r+1" }))
+hl.bind(mainMod .. " + mouse_up", hl.dsp.focus({ workspace = "r-1" }))
 
 -- Lock screen
 hl.bind(mainMod .. " + L", hl.dsp.exec_cmd("hyprlock"))

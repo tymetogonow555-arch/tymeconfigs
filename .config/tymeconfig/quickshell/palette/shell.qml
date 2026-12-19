@@ -150,6 +150,16 @@ ShellRoot {
             accentColor: "",
             run: () => execDetached("sleep 0.3 && hyprpicker -a")
         },
+        {
+            id: "input-scroll-click",
+            category: "Input",
+            icon: "󰍽",
+            title: "Toggle Scroll Click",
+            subtitle: "Enable/disable Mouse5 + Scroll (Up=Right, Down=Left)",
+            keywords: "mouse5 scroll click toggle left right button",
+            accentColor: "",
+            run: () => execDetached(`[ -x "${scriptsDir}/scroll-click-toggle.sh" ] && "${scriptsDir}/scroll-click-toggle.sh" || "${fallbackScriptsDir}/scroll-click-toggle.sh"`)
+        },
 
         // Theme switching
         {

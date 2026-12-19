@@ -26,6 +26,7 @@ RUNTIME = Path(os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{UID}"))
 SOCK_PATH = RUNTIME / "tyme-sfx.sock"
 LOCK_PATH = RUNTIME / "tyme-sfx-daemon.lock"
 STATE_MUTE = RUNTIME / "tyme-sfx.muted"
+STATE_HW_SINK = RUNTIME / "tyme-sfx.hw_sink"
 STATE_DIR = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state"))
 STATE_VOL = STATE_DIR / "tyme-sfx-volume"
 STATE_PROFILE = STATE_DIR / "tyme-sfx-profile"
@@ -613,6 +614,13 @@ class SinkRouter:
                 out.append((idx, parts[1].strip(), parts[2].strip() if len(parts) > 2 else ""))
         return out
 
+    def set_hw_sink(self, sink_name: str) -> None:
+        if not sink_name or sink_name in VIRTUAL_SINKS:
+            return
+        with self._lock:
+            self.hw_sink = sink_name
+        self.sync()
+
     def sync(self) -> str | None:
         with self._lock:
             sinks = self._pactl_json("list", "sinks") or []
@@ -625,6 +633,11 @@ class SinkRouter:
                 return self.hw_sink
             hw_name = hw["name"]
             self.hw_sink = hw_name
+            try:
+                if not STATE_HW_SINK.exists() or STATE_HW_SINK.read_text().strip() != hw_name:
+                    STATE_HW_SINK.write_text(f"{hw_name}\n")
+            except Exception:
+                pass
 
             has_desktop = any(s.get("name") == "desktop_audio" for s in sinks)
             if not has_desktop:
@@ -696,7 +709,7 @@ class SinkRouter:
                     or media_name.lower().startswith("loopback")
                 )
                 cur_sink_idx = si.get("sink")
-                if app_name == "tyme-sfx" or is_loopback:
+                if app_name == "tyme-sfx" or media_name == "soundfcker-monitor" or is_loopback:
                     if hw_idx is not None and cur_sink_idx != hw_idx:
                         self._pactl("move-sink-input", str(idx), hw_name)
                 elif desktop_idx is not None and sinks_by_idx.get(cur_sink_idx) == hw_name:
@@ -718,9 +731,10 @@ class SinkRouter:
                 last_sync = 0.0
                 if proc.stdout:
                     for line in proc.stdout:
-                        if any(k in line for k in ("sink", "sink-input", "server", "card")):
+                        is_server = "on server" in line
+                        if is_server or any(k in line for k in ("sink", "sink-input", "card")):
                             now = time.monotonic()
-                            if now - last_sync >= 0.2:
+                            if is_server or now - last_sync >= 0.2:
                                 self.sync()
                                 last_sync = time.monotonic()
                 proc.wait()
@@ -1018,7 +1032,7 @@ def hyprlock_watch_loop(mixer: AudioMixer) -> None:
         time.sleep(0.25)
 
 
-def cmd_socket_loop(mixer: AudioMixer) -> None:
+def cmd_socket_loop(mixer: AudioMixer, router: SinkRouter) -> None:
     if SOCK_PATH.exists():
         SOCK_PATH.unlink()
     with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as s:
@@ -1037,6 +1051,8 @@ def cmd_socket_loop(mixer: AudioMixer) -> None:
             elif msg.startswith("profile_preview:"):
                 mixer.set_profile(msg[16:])
                 mixer.play("ui_click")
+            elif msg.startswith("hw_sink:"):
+                router.set_hw_sink(msg[8:].strip())
             elif msg:
                 mixer.play(msg)
 
@@ -1057,7 +1073,7 @@ def main() -> int:
     threading.Thread(target=router.watch_loop, daemon=True).start()
     threading.Thread(target=hypr_ipc_loop, args=(mixer,), daemon=True).start()
     threading.Thread(target=hyprlock_watch_loop, args=(mixer,), daemon=True).start()
-    threading.Thread(target=cmd_socket_loop, args=(mixer,), daemon=True).start()
+    threading.Thread(target=cmd_socket_loop, args=(mixer, router), daemon=True).start()
 
     def cleanup(*_args):
         mixer.running = False

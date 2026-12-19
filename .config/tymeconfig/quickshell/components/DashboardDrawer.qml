@@ -9,7 +9,7 @@ PanelWindow {
     id: dashWin
 
     property bool open: false
-    property int currentTab: 0 // 0=Dashboard, 1=Calendar, 2=Performance, 3=Media, 4=Themes, 5=Games, 6=VMs
+    property int currentTab: 0 // 0=Dashboard, 1=Calendar, 2=Performance, 3=Media, 4=Themes, 5=Games, 6=VMs, 7=Recorder, 8=AI, 9=soundf**ker
     property bool vmControlLocked: false
     property int brightnessPct: 100
 
@@ -251,10 +251,13 @@ PanelWindow {
                             { idx: 0, icon: "󰕮", label: "Dashboard" },
                             { idx: 1, icon: "", label: "Calendar" },
                             { idx: 2, icon: "", label: "Performance" },
-                            { idx: 3, icon: "󰎆", label: "Media & Mixer" },
-                            { idx: 4, icon: "󰏘", label: "Themes & Walls" },
+                            { idx: 3, icon: "󰎆", label: "Media" },
+                            { idx: 4, icon: "󰏘", label: "Themes" },
                             { idx: 5, icon: "󰊗", label: "Games" },
-                            { idx: 6, icon: "󰍹", label: "VMs" }
+                            { idx: 6, icon: "󰍹", label: "VMs" },
+                            { idx: 7, icon: "󰑊", label: "Recorder" },
+                            { idx: 8, icon: "󰚩", label: "AI Chat" },
+                            { idx: 9, icon: "󰓃", label: "soundf**ker" }
                         ]
                         delegate: Rectangle {
                             id: tabBtn
@@ -270,19 +273,20 @@ PanelWindow {
 
                             RowLayout {
                                 anchors.centerIn: parent
-                                spacing: 6
+                                spacing: 5
                                 Text {
                                     text: tabBtn.modelData.icon
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 13
+                                    font.pixelSize: 12
                                     color: tabBtn.active ? "#0d1117" : Theme.primary
                                 }
                                 Text {
                                     text: tabBtn.modelData.label
                                     font.family: Theme.fontFamily
-                                    font.pixelSize: 11
+                                    font.pixelSize: 10
                                     font.bold: tabBtn.active
                                     color: tabBtn.active ? "#0d1117" : Theme.fg
+                                    elide: Text.ElideRight
                                 }
                             }
 
@@ -377,6 +381,30 @@ PanelWindow {
                 onControlLockChanged: locked => {
                     dashWin.vmControlLocked = locked;
                 }
+            }
+
+            // Tab 7: Screen Recorder
+            ScreenRecorderCard {
+                id: screenRecorderCard
+                visible: dashWin.currentTab === 7
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+            }
+
+            // Tab 8: Chattable AI (Train & Chat + Model Manager)
+            AiStudioCard {
+                id: aiStudioCard
+                visible: dashWin.currentTab === 8
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+            }
+
+            // Tab 9: soundf**ker
+            SoundfckerCard {
+                id: soundfckerCard
+                visible: dashWin.currentTab === 9
+                Layout.fillWidth: true
+                Layout.fillHeight: true
             }
         }
     }

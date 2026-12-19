@@ -14,4 +14,5 @@ hl.on("hyprland.start", function()
 
     hl.exec_cmd("pactl load-module module-null-sink sink_name=virt_mic sink_properties=device.description=virt_mic")
     hl.exec_cmd("pactl load-module module-remap-source master=virt_mic.monitor source_name=virt_mic_mic source_properties=device.description=virt_mic_mic")
+    hl.exec_cmd("/home/tyme/.config/hypr/scripts/scroll-click.py")
 end)

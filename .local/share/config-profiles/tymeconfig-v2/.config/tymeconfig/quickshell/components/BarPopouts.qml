@@ -733,10 +733,10 @@ PanelWindow {
                 }
 
                 Repeater {
-                    model: MediaAudioService.sinks
+                    model: MediaAudioService.outputSinks
                     delegate: Rectangle {
                         required property PwNode modelData
-                        readonly property bool active: MediaAudioService.sink?.id === modelData.id
+                        readonly property bool active: MediaAudioService.activeOutputSink?.id === modelData.id
                         Layout.fillWidth: true
                         Layout.preferredHeight: 28
                         radius: 8

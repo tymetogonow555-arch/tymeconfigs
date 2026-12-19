@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import Quickshell
+import Quickshell.Io
 import Quickshell.Services.Pipewire
 import Quickshell.Services.Mpris
 
@@ -10,10 +11,19 @@ Singleton {
 
     // PipeWire Audio
     property list<PwNode> sinks: []
+    property list<PwNode> outputSinks: []
+    property string hwSinkName: ""
     property list<PwNode> sources: []
     property list<PwNode> streams: []
 
     readonly property PwNode sink: Pipewire.defaultAudioSink
+    readonly property PwNode activeOutputSink: {
+        if (sink?.name === "desktop_audio" && hwSinkName !== "") {
+            const hw = outputSinks.find(n => n.name === hwSinkName);
+            if (hw) return hw;
+        }
+        return sink;
+    }
     readonly property PwNode source: Pipewire.defaultAudioSource
     readonly property bool muted: !!sink?.audio?.muted
     readonly property real volume: sink?.audio?.volume ?? 0
@@ -42,8 +52,24 @@ Singleton {
             sink.audio.muted = !sink.audio.muted;
     }
 
+    FileView {
+        id: hwSinkFile
+        path: (Quickshell.env("XDG_RUNTIME_DIR") || "/run/user/1000") + "/tyme-sfx.hw_sink"
+        watchChanges: true
+        onFileChanged: reload()
+        onLoaded: root.hwSinkName = text().trim()
+    }
+
     function setAudioSink(newSink) {
-        if (newSink) Pipewire.preferredDefaultAudioSink = newSink;
+        if (!newSink) return;
+        if (sink?.name === "desktop_audio") {
+            if (newSink.name && newSink.name !== "desktop_audio" && newSink.name !== "virt_mic") {
+                root.hwSinkName = newSink.name;
+                Quickshell.execDetached(["/home/tyme/.local/bin/tyme-sfx", "hw_sink:" + newSink.name]);
+            }
+            return;
+        }
+        Pipewire.preferredDefaultAudioSink = newSink;
     }
 
     function setAudioSource(newSource) {
@@ -81,11 +107,16 @@ Singleton {
 
     function refreshNodes() {
         const ns = [];
+        const nos = [];
         const nsrc = [];
         const nstr = [];
         for (const node of Pipewire.nodes.values) {
             if (!node.isStream) {
-                if (node.isSink) ns.push(node);
+                if (node.isSink) {
+                    ns.push(node);
+                    if (node.name !== "desktop_audio" && node.name !== "virt_mic")
+                        nos.push(node);
+                }
                 else if (node.audio) nsrc.push(node);
             } else if (node.audio && node.isSink === false) {
                 // Playback streams are sink-inputs (isStream && audio && !isSink)
@@ -95,6 +126,7 @@ Singleton {
             }
         }
         root.sinks = ns;
+        root.outputSinks = nos;
         root.sources = nsrc;
         root.streams = nstr;
     }

@@ -135,5 +135,5 @@ hl.bind("SHIFT + Alt_R", hl.dsp.exec_cmd("/home/tyme/.config/waybar/scripts/lang
 -- Console mode (empty workspace + fullscreen kitty)
 hl.bind(mainMod .. " + Home", hl.dsp.exec_cmd("/usr/bin/kitty --class kitty-console"))
 
--- Universal Command Palette & 3-Way Switcher (v1 / v2 / Caelestia)
-hl.bind(mainMod .. " + Minus", hl.dsp.exec_cmd("/home/tyme/.local/bin/tyme-palette"))
+-- Toggle mouse5 + scroll clicking
+hl.bind(mainMod .. " + Minus", hl.dsp.exec_cmd("/home/tyme/.config/hypr/scripts/scroll-click-toggle.sh"))

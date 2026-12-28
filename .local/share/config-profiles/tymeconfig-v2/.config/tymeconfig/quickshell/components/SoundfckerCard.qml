@@ -41,7 +41,8 @@ Rectangle {
         sb_volume: 1.0,
         sb_speed: 1.0,
         sb_overlap: true,
-        sb_loop: false
+        sb_loop: false,
+        tts_voice: "normal"
     })
     property var sounds: []
     property var playing: []
@@ -815,6 +816,59 @@ Rectangle {
                             }
                         }
 
+                        // TTS Voice Selector
+                        Flickable {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 24
+                            contentWidth: ttsVoiceRow.implicitWidth
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+
+                            Row {
+                                id: ttsVoiceRow
+                                spacing: 4
+                                Repeater {
+                                    model: [
+                                        { id: "normal", label: "Normal" },
+                                        { id: "screaming", label: "🤬 Screaming" },
+                                        { id: "ai_ahh", label: "🤖 AI Ahh" },
+                                        { id: "random", label: "🎲 Random" },
+                                        { id: "chaos", label: "🌀 Chaos" },
+                                        { id: "demon", label: "😈 Demon" },
+                                        { id: "xbox_mic", label: "🎮 Xbox Mic" },
+                                        { id: "chipmunk", label: "🐿️ Chipmunk" },
+                                        { id: "announcer", label: "🎬 Trailer" },
+                                        { id: "anxious", label: "😰 Anxious" },
+                                        { id: "grandpa", label: "👴 Grandpa" },
+                                        { id: "whisper", label: "🤫 Whisper" },
+                                        { id: "robot", label: "🦾 Robot" },
+                                        { id: "british", label: "🎩 Bri'ish" },
+                                        { id: "scottish", label: "🏴 Scottish" },
+                                        { id: "croak", label: "🐸 Croak" },
+                                        { id: "girl", label: "🌸 Girl" }
+                                    ]
+                                    delegate: Rectangle {
+                                        readonly property bool active: (cfg.tts_voice || "normal") === modelData.id
+                                        height: 22; width: tvLbl.implicitWidth + 12; radius: 6
+                                        color: active ? Theme.tertiary : Qt.rgba(1, 1, 1, 0.06)
+                                        border.width: 1
+                                        border.color: active ? Theme.tertiary : Theme.glassMutedBorder
+                                        Text {
+                                            id: tvLbl
+                                            anchors.centerIn: parent
+                                            text: modelData.label
+                                            font.family: Theme.fontFamily; font.pixelSize: 9; font.bold: active
+                                            color: active ? "#0d1117" : Theme.fg
+                                        }
+                                        MouseArea {
+                                            anchors.fill: parent; cursorShape: Qt.PointingHandCursor
+                                            onClicked: setCfg({ tts_voice: modelData.id })
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         // TTS to Mic
                         RowLayout {
                             Layout.fillWidth: true
@@ -829,7 +883,7 @@ Rectangle {
                                 background: Rectangle { radius: 6; color: Qt.rgba(0,0,0,0.28); border.width: 1; border.color: Theme.glassMutedBorder }
                                 onAccepted: {
                                     if (text.trim()) {
-                                        sendCmd({ op: "speak", text: text.trim() });
+                                        sendCmd({ op: "speak", text: text.trim(), voice: cfg.tts_voice || "normal" });
                                         text = "";
                                     }
                                 }
@@ -842,7 +896,7 @@ Rectangle {
                                     anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                                     onClicked: {
                                         if (ttsInput.text.trim()) {
-                                            sendCmd({ op: "speak", text: ttsInput.text.trim() });
+                                            sendCmd({ op: "speak", text: ttsInput.text.trim(), voice: cfg.tts_voice || "normal" });
                                             ttsInput.text = "";
                                         }
                                     }

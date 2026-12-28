@@ -1,8 +1,16 @@
-# tymeconfigs (v2.2)
+# tymeconfigs (v2.3)
 
 Unified 3-way Arch Linux + Hyprland desktop suite bundling **`tymeconfig v2`** (Quickshell / QML), **`tymeconfig v1`** (dual Waybar + Eww hover panels), and **`Caelestia Shell`** (`caelestiaconfigs`) with seamless live switching, a universal `Super + -` glassmorphic command palette, and an interactive `Super + D` tabbed dashboard with Games and VMs.
 
-## What's New in `v2.2`
+## What's New in `v2.3`
+
+- **Session Switchers (`tyme-hypr`, `tyme-kde`)**: SDDM autologin session switchers between Hyprland and KDE Plasma.
+- **Hyprland & Keybind Updates**: Added `hyprland-gui.lua` (HyprMod managed settings), `Super + Shift + mouse_down/mouse_up` window workspace movement, and `Super + S` emergency stop binding.
+- **Soundfcker & Theme Refinements**: Updated `SoundfckerCard.qml`, `soundfcker-ctl.py`, `soundfcker-daemon.py`, `fuzzel`, `rofi/graphite-dark.rasi`, `adw-gtk3-dark` / `Graphite-dark-cursors` / `Tela-circle-dark` GTK/xsettings theme updates, and `tyme-matugen` colors.
+- **Neovim & Caelestia Updates**: Added `web-rust.lua` plugin config, `nvim` `ftdetect/` + `syntax/`, and Caelestia `shell.json` + `monitors/` configs.
+- **Shell & Environment**: Added Ollama 4GB VRAM optimization exports in `.bashrc`.
+
+## What's in `v2.2`
 
 - **AI Studio (`AiStudioCard.qml`, `ai-studio.py`)**: Local Numpy Neural LM trainer and interactive chat inside the `Super + D` dashboard.
 - **Screen Recorder (`ScreenRecorderCard.qml`, `screen-recorder.py`)**: Integrated screen recording and 60s replay buffer controls in the dashboard.
@@ -30,11 +38,12 @@ Unified 3-way Arch Linux + Hyprland desktop suite bundling **`tymeconfig v2`** (
 
 ## Release Assets
 
-Download `v2.2.zip` from the **[v2.2 Release](https://github.com/tymetogonow555-arch/tymeconfigs/releases/tag/v2.2)** (sanitized bundle with no sensitive files, tokens, caches, or browser profiles).
+Download `v2.3.zip` from the **[v2.3 Release](https://github.com/tymetogonow555-arch/tymeconfigs/releases/tag/v2.3)** (sanitized bundle with no sensitive files, tokens, caches, or browser profiles).
 
 | File | Contents |
 | --- | --- |
-| `v2.2.zip` | Sanitized `.config/` (including `tymeconfig` v2 + `v1`), `.local/bin/`, `.local/share/config-profiles/` (`tymeconfig-v2`, `tymeconfigs`, `caelestiaconfigs`), `.bashrc`, `.bash_profile`, `.gtkrc-2.0`. |
+| `v2.3.zip` | Sanitized `.config/` (including `tymeconfig` v2 + `v1`, `fuzzel`), `.local/bin/`, `.local/share/config-profiles/` (`tymeconfig-v2`, `tymeconfigs`, `caelestiaconfigs`), `.bashrc`, `.bash_profile`, `.gtkrc-2.0`. |
+| `v2.2.zip` (`v2.2`) | Previous `v2.2` AI Studio, Screen Recorder & Soundfcker bundle. |
 | `v2.1.zip` (`v2.1`) | Previous `v2.1` Games Hub + VMs bundle. |
 | `v2.0.zip` (`v2.0`) | Previous `v2.0` 3-way suite bundle. |
 | `v1.1.zip` (`v1.1`) | Previous `v1.1` Waybar + Eww bundle. |

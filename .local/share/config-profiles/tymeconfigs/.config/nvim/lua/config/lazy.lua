@@ -20,15 +20,6 @@ require("lazy").setup({
     { "LazyVim/LazyVim", import = "lazyvim.plugins" },
     -- import/override with your plugins
     { import = "plugins" },
-    -- your custom plugin specs go inside spec:
-    {
-      "hrsh8th/nvim-cmp",
-      dependencies = {
-        "hrsh8th/cmp-nvim-lsp",
-        "hrsh8th/cmp-buffer",
-        "hrsh8th/cmp-path",
-      },
-    },
   },
   defaults = {
     lazy = false,

@@ -151,3 +151,9 @@ case "${HISTCONTROL:-}" in
     *) HISTCONTROL="${HISTCONTROL}:ignorespace" ;;
 esac
 bind '"\C-p": "\C-e\C-u exec env -u SKIP_FISH_AUTO fish\n"'
+
+# Ollama speed optimizations (4GB VRAM)
+export OLLAMA_FLASH_ATTENTION=1
+export OLLAMA_KV_CACHE_TYPE=q4_0
+export OLLAMA_KEEP_ALIVE=-1
+export OLLAMA_NUM_PARALLEL=1

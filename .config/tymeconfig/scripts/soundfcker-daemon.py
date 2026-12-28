@@ -38,6 +38,17 @@ PA_STREAM_PLAYBACK = 1
 PA_STREAM_RECORD = 2
 PA_SAMPLE_FLOAT32LE = 5
 
+PA_CONTEXT_READY = 4
+PA_CONTEXT_FAILED = 5
+PA_CONTEXT_TERMINATED = 6
+
+PA_STREAM_READY = 2
+PA_STREAM_FAILED = 3
+PA_STREAM_TERMINATED = 4
+
+PA_SEEK_RELATIVE = 0
+PA_STREAM_ADJUST_LATENCY = 0x2000
+
 
 class PA_SampleSpec(ctypes.Structure):
     _fields_ = [("format", ctypes.c_int), ("rate", ctypes.c_uint32), ("channels", ctypes.c_uint8)]
@@ -53,18 +64,225 @@ class PA_BufferAttr(ctypes.Structure):
     ]
 
 
-_pa = ctypes.CDLL("libpulse-simple.so.0")
-_pa.pa_simple_new.restype = ctypes.c_void_p
-_pa.pa_simple_new.argtypes = [
-    ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_char_p,
-    ctypes.POINTER(PA_SampleSpec), ctypes.c_void_p, ctypes.POINTER(PA_BufferAttr),
-    ctypes.POINTER(ctypes.c_int),
+_lp = ctypes.CDLL("libpulse.so.0")
+_CTX_CB = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)
+_STR_CB = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_void_p)
+_REQ_CB = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p)
+
+_lp.pa_threaded_mainloop_new.restype = ctypes.c_void_p
+_lp.pa_threaded_mainloop_free.argtypes = [ctypes.c_void_p]
+_lp.pa_threaded_mainloop_start.restype = ctypes.c_int
+_lp.pa_threaded_mainloop_start.argtypes = [ctypes.c_void_p]
+_lp.pa_threaded_mainloop_stop.argtypes = [ctypes.c_void_p]
+_lp.pa_threaded_mainloop_lock.argtypes = [ctypes.c_void_p]
+_lp.pa_threaded_mainloop_unlock.argtypes = [ctypes.c_void_p]
+_lp.pa_threaded_mainloop_wait.argtypes = [ctypes.c_void_p]
+_lp.pa_threaded_mainloop_signal.argtypes = [ctypes.c_void_p, ctypes.c_int]
+_lp.pa_threaded_mainloop_get_api.restype = ctypes.c_void_p
+_lp.pa_threaded_mainloop_get_api.argtypes = [ctypes.c_void_p]
+
+_lp.pa_context_new.restype = ctypes.c_void_p
+_lp.pa_context_new.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+_lp.pa_context_unref.argtypes = [ctypes.c_void_p]
+_lp.pa_context_set_state_callback.argtypes = [ctypes.c_void_p, _CTX_CB, ctypes.c_void_p]
+_lp.pa_context_connect.restype = ctypes.c_int
+_lp.pa_context_connect.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_int, ctypes.c_void_p]
+_lp.pa_context_disconnect.argtypes = [ctypes.c_void_p]
+_lp.pa_context_get_state.restype = ctypes.c_int
+_lp.pa_context_get_state.argtypes = [ctypes.c_void_p]
+
+_lp.pa_stream_new.restype = ctypes.c_void_p
+_lp.pa_stream_new.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(PA_SampleSpec), ctypes.c_void_p]
+_lp.pa_stream_unref.argtypes = [ctypes.c_void_p]
+_lp.pa_stream_get_state.restype = ctypes.c_int
+_lp.pa_stream_get_state.argtypes = [ctypes.c_void_p]
+_lp.pa_stream_set_state_callback.argtypes = [ctypes.c_void_p, _STR_CB, ctypes.c_void_p]
+_lp.pa_stream_set_read_callback.argtypes = [ctypes.c_void_p, _REQ_CB, ctypes.c_void_p]
+_lp.pa_stream_connect_playback.restype = ctypes.c_int
+_lp.pa_stream_connect_playback.argtypes = [
+    ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(PA_BufferAttr), ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p,
 ]
-_pa.pa_simple_read.restype = ctypes.c_int
-_pa.pa_simple_read.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_int)]
-_pa.pa_simple_write.restype = ctypes.c_int
-_pa.pa_simple_write.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_int)]
-_pa.pa_simple_free.argtypes = [ctypes.c_void_p]
+_lp.pa_stream_connect_record.restype = ctypes.c_int
+_lp.pa_stream_connect_record.argtypes = [
+    ctypes.c_void_p, ctypes.c_char_p, ctypes.POINTER(PA_BufferAttr), ctypes.c_int,
+]
+_lp.pa_stream_disconnect.restype = ctypes.c_int
+_lp.pa_stream_disconnect.argtypes = [ctypes.c_void_p]
+_lp.pa_stream_write.restype = ctypes.c_int
+_lp.pa_stream_write.argtypes = [
+    ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p, ctypes.c_int64, ctypes.c_int,
+]
+_lp.pa_stream_peek.restype = ctypes.c_int
+_lp.pa_stream_peek.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_size_t)]
+_lp.pa_stream_drop.restype = ctypes.c_int
+_lp.pa_stream_drop.argtypes = [ctypes.c_void_p]
+_lp.pa_stream_writable_size.restype = ctypes.c_size_t
+_lp.pa_stream_writable_size.argtypes = [ctypes.c_void_p]
+_lp.pa_stream_readable_size.restype = ctypes.c_size_t
+_lp.pa_stream_readable_size.argtypes = [ctypes.c_void_p]
+_lp.pa_stream_flush.restype = ctypes.c_void_p
+_lp.pa_stream_flush.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+_lp.pa_operation_unref.argtypes = [ctypes.c_void_p]
+
+
+class PulseClient:
+    """Async libpulse client with PA_STREAM_ADJUST_LATENCY for true low-latency I/O."""
+
+    def __init__(self, app_name: bytes = b"soundfcker") -> None:
+        self.ml = _lp.pa_threaded_mainloop_new()
+        self.api = _lp.pa_threaded_mainloop_get_api(self.ml)
+        self.ctx = _lp.pa_context_new(self.api, app_name)
+        self._in_buf = bytearray()
+
+        @_CTX_CB
+        def _on_ctx(_c, _ud):
+            _lp.pa_threaded_mainloop_signal(self.ml, 0)
+
+        @_STR_CB
+        def _on_str(_s, _ud):
+            _lp.pa_threaded_mainloop_signal(self.ml, 0)
+
+        @_REQ_CB
+        def _on_read(_s, _nbytes, _ud):
+            _lp.pa_threaded_mainloop_signal(self.ml, 0)
+
+        self._cb_ctx = _on_ctx
+        self._cb_str = _on_str
+        self._cb_read = _on_read
+
+        _lp.pa_context_set_state_callback(self.ctx, self._cb_ctx, None)
+        _lp.pa_threaded_mainloop_lock(self.ml)
+        _lp.pa_threaded_mainloop_start(self.ml)
+        _lp.pa_context_connect(self.ctx, None, 0, None)
+        while True:
+            st = _lp.pa_context_get_state(self.ctx)
+            if st == PA_CONTEXT_READY:
+                break
+            if st in (PA_CONTEXT_FAILED, PA_CONTEXT_TERMINATED):
+                _lp.pa_threaded_mainloop_unlock(self.ml)
+                raise RuntimeError("PulseAudio context connection failed")
+            _lp.pa_threaded_mainloop_wait(self.ml)
+        _lp.pa_threaded_mainloop_unlock(self.ml)
+
+    def open_playback(self, name: bytes, dev: bytes | None, channels: int, battr: PA_BufferAttr) -> ctypes.c_void_p | None:
+        spec = PA_SampleSpec(PA_SAMPLE_FLOAT32LE, SR, channels)
+        _lp.pa_threaded_mainloop_lock(self.ml)
+        s = _lp.pa_stream_new(self.ctx, name, ctypes.byref(spec), None)
+        if not s:
+            _lp.pa_threaded_mainloop_unlock(self.ml)
+            return None
+        _lp.pa_stream_set_state_callback(s, self._cb_str, None)
+        rc = _lp.pa_stream_connect_playback(s, dev, ctypes.byref(battr), PA_STREAM_ADJUST_LATENCY, None, None)
+        if rc < 0:
+            _lp.pa_stream_unref(s)
+            _lp.pa_threaded_mainloop_unlock(self.ml)
+            return None
+        while True:
+            st = _lp.pa_stream_get_state(s)
+            if st == PA_STREAM_READY:
+                break
+            if st in (PA_STREAM_FAILED, PA_STREAM_TERMINATED):
+                _lp.pa_stream_disconnect(s)
+                _lp.pa_stream_unref(s)
+                _lp.pa_threaded_mainloop_unlock(self.ml)
+                return None
+            _lp.pa_threaded_mainloop_wait(self.ml)
+        _lp.pa_threaded_mainloop_unlock(self.ml)
+        return s
+
+    def open_record(self, name: bytes, dev: bytes | None, channels: int, battr: PA_BufferAttr) -> ctypes.c_void_p | None:
+        spec = PA_SampleSpec(PA_SAMPLE_FLOAT32LE, SR, channels)
+        _lp.pa_threaded_mainloop_lock(self.ml)
+        self._in_buf.clear()
+        s = _lp.pa_stream_new(self.ctx, name, ctypes.byref(spec), None)
+        if not s:
+            _lp.pa_threaded_mainloop_unlock(self.ml)
+            return None
+        _lp.pa_stream_set_state_callback(s, self._cb_str, None)
+        _lp.pa_stream_set_read_callback(s, self._cb_read, None)
+        rc = _lp.pa_stream_connect_record(s, dev, ctypes.byref(battr), PA_STREAM_ADJUST_LATENCY)
+        if rc < 0:
+            _lp.pa_stream_unref(s)
+            _lp.pa_threaded_mainloop_unlock(self.ml)
+            return None
+        while True:
+            st = _lp.pa_stream_get_state(s)
+            if st == PA_STREAM_READY:
+                break
+            if st in (PA_STREAM_FAILED, PA_STREAM_TERMINATED):
+                _lp.pa_stream_disconnect(s)
+                _lp.pa_stream_unref(s)
+                _lp.pa_threaded_mainloop_unlock(self.ml)
+                return None
+            _lp.pa_threaded_mainloop_wait(self.ml)
+        _lp.pa_threaded_mainloop_unlock(self.ml)
+        return s
+
+    def close_stream(self, s: ctypes.c_void_p | None) -> None:
+        if not s:
+            return
+        _lp.pa_threaded_mainloop_lock(self.ml)
+        _lp.pa_stream_set_state_callback(s, _STR_CB(), None)
+        _lp.pa_stream_set_read_callback(s, _REQ_CB(), None)
+        _lp.pa_stream_disconnect(s)
+        _lp.pa_stream_unref(s)
+        _lp.pa_threaded_mainloop_unlock(self.ml)
+
+    def read_block(self, s: ctypes.c_void_p, nbytes: int, out_arr: np.ndarray) -> bool:
+        _lp.pa_threaded_mainloop_lock(self.ml)
+        try:
+            while len(self._in_buf) < nbytes:
+                if _lp.pa_stream_get_state(s) != PA_STREAM_READY:
+                    return False
+                while _lp.pa_stream_readable_size(s) > 0:
+                    data_ptr = ctypes.c_void_p()
+                    frag_len = ctypes.c_size_t(0)
+                    if _lp.pa_stream_peek(s, ctypes.byref(data_ptr), ctypes.byref(frag_len)) < 0:
+                        return False
+                    if frag_len.value == 0:
+                        break
+                    if data_ptr.value:
+                        self._in_buf.extend(ctypes.string_at(data_ptr.value, frag_len.value))
+                    else:
+                        self._in_buf.extend(b"\x00" * frag_len.value)
+                    _lp.pa_stream_drop(s)
+                if len(self._in_buf) >= nbytes:
+                    break
+                _lp.pa_threaded_mainloop_wait(self.ml)
+            # Never let stale mic audio queue up
+            if len(self._in_buf) > nbytes * 3:
+                del self._in_buf[:-nbytes]
+            ctypes.memmove(out_arr.ctypes.data, bytes(self._in_buf[:nbytes]), nbytes)
+            del self._in_buf[:nbytes]
+            return True
+        finally:
+            _lp.pa_threaded_mainloop_unlock(self.ml)
+
+    def write_nonblock(self, s: ctypes.c_void_p, arr: np.ndarray) -> bool:
+        nbytes = arr.nbytes
+        _lp.pa_threaded_mainloop_lock(self.ml)
+        try:
+            if _lp.pa_stream_get_state(s) != PA_STREAM_READY:
+                return False
+            avail = _lp.pa_stream_writable_size(s)
+            if avail < nbytes:
+                return True
+            rc = _lp.pa_stream_write(s, arr.ctypes.data, nbytes, None, 0, PA_SEEK_RELATIVE)
+            return rc >= 0
+        finally:
+            _lp.pa_threaded_mainloop_unlock(self.ml)
+
+    def flush_stream(self, s: ctypes.c_void_p | None) -> None:
+        if not s:
+            return
+        _lp.pa_threaded_mainloop_lock(self.ml)
+        try:
+            if _lp.pa_stream_get_state(s) == PA_STREAM_READY:
+                op = _lp.pa_stream_flush(s, None, None)
+                if op:
+                    _lp.pa_operation_unref(op)
+        finally:
+            _lp.pa_threaded_mainloop_unlock(self.ml)
 
 
 DEFAULT_CONFIG = {
@@ -90,7 +308,33 @@ DEFAULT_CONFIG = {
     "sb_speed": 1.0,          # 0.25 .. 2.5
     "sb_overlap": True,
     "sb_loop": False,
+    "tts_voice": "normal",
 }
+
+# (espeak_voice, pitch_0_99, speed_wpm, amp_0_200, dsp_fx)
+TTS_VOICES: dict[str, tuple[str, int, int, int, str]] = {
+    "normal": ("en-us", 50, 175, 100, "none"),
+    "screaming": ("en-us+m3", 82, 220, 200, "scream"),
+    "ai_ahh": ("en-us+klatt4", 42, 168, 120, "ai_ahh"),
+    "demon": ("en-us+Demonic", 10, 132, 160, "demon"),
+    "chipmunk": ("en-us+f4", 96, 230, 120, "bright"),
+    "xbox_mic": ("en-us+m7", 54, 192, 190, "xbox"),
+    "announcer": ("en-us+announcer", 18, 145, 140, "hall"),
+    "anxious": ("en-us+AnxiousAndy", 70, 240, 130, "tremolo"),
+    "grandpa": ("en-us+grandpa", 28, 122, 115, "tremolo"),
+    "whisper": ("en-us+whisper", 36, 142, 145, "whisper"),
+    "robot": ("en-us+UniRobot", 45, 155, 130, "robot"),
+    "british": ("en-gb+Mr serious", 44, 160, 110, "none"),
+    "scottish": ("en-gb-scotland+m4", 36, 188, 150, "drive"),
+    "croak": ("en-us+croak", 30, 150, 135, "drive"),
+    "girl": ("en-us+f2", 84, 178, 110, "bright"),
+}
+
+_CHAOS_VARIANTS = [
+    "en-us+m3", "en-us+klatt4", "en-us+Demonic", "en-us+f4", "en-us+AnxiousAndy",
+    "en-us+UniRobot", "en-us+croak", "en-us+whisper", "en-gb-scotland+m4", "en-us+announcer",
+    "en-us+grandpa", "en-us+robosoft", "en-us+Tweaky", "en-us+Storm",
+]
 
 
 def pactl(*args: str) -> str:
@@ -362,13 +606,14 @@ class AudioEngine:
         self.gate_env = 1.0
         self.rng = np.random.default_rng(7)
 
+        self.pa = PulseClient(b"soundfcker")
         self.pa_in = None
         self.pa_out = None
         self.pa_mon = None
         self.cur_pa_source = None
         self.cur_mon_sink = None
-        self.mon_queue: deque[np.ndarray] = deque(maxlen=2)
-        self.mon_event = threading.Event()
+        self._last_mon_sink_check = 0.0
+        self._prev_mon_enabled = bool(self.cfg["monitor_enabled"])
         self._zero_mon = np.zeros((BLOCK, 2), dtype=np.float32)
 
         self.refresh_sounds()
@@ -467,47 +712,39 @@ class AudioEngine:
         return None
 
     def _open_streams(self) -> None:
-        spec_mono = PA_SampleSpec(PA_SAMPLE_FLOAT32LE, SR, 1)
-        spec_stereo = PA_SampleSpec(PA_SAMPLE_FLOAT32LE, SR, 2)
-        battr_in = PA_BufferAttr(BLOCK * 4 * 4, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, BLOCK * 4)
+        battr_in = PA_BufferAttr(BLOCK * 4 * 2, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFFFFFFF, BLOCK * 4)
         fb_st = 8  # 2ch * float32
-        battr_out = PA_BufferAttr(BLOCK * fb_st * 3, BLOCK * fb_st * 2, BLOCK * fb_st, BLOCK * fb_st // 2, 0xFFFFFFFF)
-        err = ctypes.c_int(0)
+        battr_out = PA_BufferAttr(BLOCK * fb_st * 2, BLOCK * fb_st, 0, BLOCK * fb_st // 2, 0xFFFFFFFF)
 
         if self.pa_out is None:
-            self.pa_out = _pa.pa_simple_new(
-                None, b"soundfcker", PA_STREAM_PLAYBACK, b"virt_mic", b"soundfcker-out",
-                ctypes.byref(spec_stereo), None, ctypes.byref(battr_out), ctypes.byref(err),
-            )
+            self.pa_out = self.pa.open_playback(b"soundfcker-out", b"virt_mic", 2, battr_out)
 
         want_src = self.active_source if (self.cfg["mic_passthrough"] and self.cfg["enabled"]) else None
         if want_src != self.cur_pa_source:
             if self.pa_in is not None:
-                _pa.pa_simple_free(self.pa_in)
+                self.pa.close_stream(self.pa_in)
                 self.pa_in = None
             if want_src:
-                self.pa_in = _pa.pa_simple_new(
-                    None, b"soundfcker", PA_STREAM_RECORD, want_src.encode(), b"soundfcker-in",
-                    ctypes.byref(spec_mono), None, ctypes.byref(battr_in), ctypes.byref(err),
-                )
+                self.pa_in = self.pa.open_record(b"soundfcker-in", want_src.encode(), 1, battr_in)
             self.cur_pa_source = want_src
 
     def _ensure_mon_stream(self, want_mon: bool) -> None:
         mon_sink = self._monitor_target_sink() if want_mon else None
         if (want_mon and self.pa_mon is None) or (not want_mon and self.pa_mon is not None) or (want_mon and mon_sink != self.cur_mon_sink):
             if self.pa_mon is not None:
-                _pa.pa_simple_free(self.pa_mon)
+                self.pa.close_stream(self.pa_mon)
                 self.pa_mon = None
             if want_mon:
-                spec_stereo = PA_SampleSpec(PA_SAMPLE_FLOAT32LE, SR, 2)
                 fb_st = 8
-                battr_mon = PA_BufferAttr(BLOCK * fb_st * 3, BLOCK * fb_st * 2, BLOCK * fb_st, BLOCK * fb_st // 2, 0xFFFFFFFF)
-                err = ctypes.c_int(0)
-                dev = mon_sink.encode() if mon_sink else None
-                self.pa_mon = _pa.pa_simple_new(
-                    None, b"soundfcker", PA_STREAM_PLAYBACK, dev, b"soundfcker-monitor",
-                    ctypes.byref(spec_stereo), None, ctypes.byref(battr_mon), ctypes.byref(err),
+                battr_mon = PA_BufferAttr(
+                    BLOCK * fb_st * 2,
+                    BLOCK * fb_st,
+                    0,
+                    BLOCK * fb_st // 2,
+                    0xFFFFFFFF,
                 )
+                dev = mon_sink.encode() if mon_sink else None
+                self.pa_mon = self.pa.open_playback(b"soundfcker-monitor", dev, 2, battr_mon)
             self.cur_mon_sink = mon_sink
 
     def _process_mic_dsp(self, x: np.ndarray, cfg: dict) -> np.ndarray:
@@ -652,7 +889,6 @@ class AudioEngine:
 
     def audio_loop(self) -> None:
         in_buf = np.zeros(BLOCK, dtype=np.float32)
-        err = ctypes.c_int(0)
         while self.running:
             with self.lock:
                 cfg = dict(self.cfg)
@@ -661,14 +897,17 @@ class AudioEngine:
                 continue
             try:
                 self._open_streams()
+                now = time.monotonic()
+                if self.pa_mon is None or (now - self._last_mon_sink_check >= 0.5):
+                    self._ensure_mon_stream(True)
+                    self._last_mon_sink_check = now
             except Exception:
                 time.sleep(0.3)
                 continue
 
             if self.pa_in is not None:
-                rc = _pa.pa_simple_read(self.pa_in, in_buf.ctypes.data, BLOCK * 4, ctypes.byref(err))
-                if rc < 0:
-                    _pa.pa_simple_free(self.pa_in)
+                if not self.pa.read_block(self.pa_in, BLOCK * 4, in_buf):
+                    self.pa.close_stream(self.pa_in)
                     self.pa_in = None
                     self.cur_pa_source = None
                     in_buf.fill(0.0)
@@ -695,39 +934,25 @@ class AudioEngine:
 
             st = np.column_stack((out_mono, out_mono)).astype(np.float32)
             if self.pa_out is not None:
-                _pa.pa_simple_write(self.pa_out, st.ctypes.data, st.nbytes, ctypes.byref(err))
+                if not self.pa.write_nonblock(self.pa_out, st):
+                    self.pa.close_stream(self.pa_out)
+                    self.pa_out = None
 
-            if cfg["monitor_enabled"]:
-                mon_vol = max(0.0, min(1.0, float(cfg["monitor_volume"])))
-                mon_st = np.clip(st * mon_vol, -0.95, 0.95).astype(np.float32)
-                self.mon_queue.append(mon_st)
-            else:
-                self.mon_queue.append(self._zero_mon)
-            self.mon_event.set()
-
-    def monitor_loop(self) -> None:
-        err = ctypes.c_int(0)
-        last_sink_check = 0.0
-        while self.running:
-            self.mon_event.wait(0.05)
-            self.mon_event.clear()
             with self.lock:
-                enabled = bool(self.cfg["enabled"])
-            now = time.monotonic()
-            if self.pa_mon is None or (enabled and now - last_sink_check >= 1.0):
-                self._ensure_mon_stream(enabled)
-                last_sink_check = now
-            if not enabled:
-                self.mon_queue.clear()
-                continue
-            while self.mon_queue:
-                buf = self.mon_queue.popleft()
-                if self.pa_mon is not None:
-                    rc = _pa.pa_simple_write(self.pa_mon, buf.ctypes.data, buf.nbytes, ctypes.byref(err))
-                    if rc < 0:
-                        _pa.pa_simple_free(self.pa_mon)
-                        self.pa_mon = None
-                        break
+                mon_on = bool(self.cfg["monitor_enabled"])
+                mon_vol = float(self.cfg["monitor_volume"])
+            if self.pa_mon is not None:
+                if mon_on and not self._prev_mon_enabled:
+                    self.pa.flush_stream(self.pa_mon)
+                self._prev_mon_enabled = mon_on
+                if mon_on:
+                    mon_vol = max(0.0, min(1.0, mon_vol))
+                    mon_st = np.clip(st * mon_vol, -0.95, 0.95).astype(np.float32)
+                else:
+                    mon_st = self._zero_mon
+                if not self.pa.write_nonblock(self.pa_mon, mon_st):
+                    self.pa.close_stream(self.pa_mon)
+                    self.pa_mon = None
 
     def write_state(self) -> None:
         with self.lock:
@@ -805,7 +1030,8 @@ class AudioEngine:
         elif op == "speak":
             text = str(cmd.get("text", "")).strip()
             if text:
-                threading.Thread(target=self._tts_play, args=(text,), daemon=True).start()
+                voice = str(cmd.get("voice") or self.cfg.get("tts_voice", "normal"))
+                threading.Thread(target=self._tts_play, args=(text, voice), daemon=True).start()
         elif op == "rec_start":
             self.rec_chunks = []
             self.recording_clip = True
@@ -831,9 +1057,107 @@ class AudioEngine:
                 pactl("set-default-source", self.active_source)
             self.write_state()
 
-    def _tts_play(self, text: str) -> None:
+    @staticmethod
+    def _resample_pitch(arr: np.ndarray, factor: float) -> np.ndarray:
+        if len(arr) < 4 or abs(factor - 1.0) < 0.02:
+            return arr
+        n_out = max(4, int(len(arr) / factor))
+        x_old = np.linspace(0.0, 1.0, len(arr), dtype=np.float32)
+        x_new = np.linspace(0.0, 1.0, n_out, dtype=np.float32)
+        return np.interp(x_new, x_old, arr).astype(np.float32)
+
+    @staticmethod
+    def _apply_tts_fx(arr: np.ndarray, fx: str) -> np.ndarray:
+        if fx == "none" or len(arr) == 0:
+            return arr
+        if fx == "scream":
+            # Pitch up + aggressive overdrive + room slapback so it genuinely screams
+            x = AudioEngine._resample_pitch(arr, 1.26)
+            t = np.arange(len(x), dtype=np.float32) / SR
+            jitter = 0.80 + 0.35 * np.sin(2.0 * np.pi * 33.0 * t)
+            x = np.tanh(x * 8.0) * jitter
+            sos = signal.butter(2, [420.0, 5600.0], btype="band", fs=SR, output="sos")
+            x = signal.sosfilt(sos, x).astype(np.float32)
+            d = int(SR * 0.024)
+            if len(x) > d:
+                x[d:] += 0.35 * x[:-d]
+            return np.clip(np.tanh(x * 3.8) * 0.96, -0.98, 0.98).astype(np.float32)
+        if fx == "ai_ahh":
+            # Classic synthetic "AI ahh" metallic vocoder shimmer + tight formant polish
+            t = np.arange(len(arr), dtype=np.float32) / SR
+            mod = 0.72 + 0.28 * np.sin(2.0 * np.pi * 115.0 * t)
+            comb_d = int(SR * 0.0042)
+            comb = arr.copy()
+            if len(arr) > comb_d:
+                comb[comb_d:] += 0.42 * arr[:-comb_d]
+            x = comb * mod
+            sos = signal.butter(2, [240.0, 6200.0], btype="band", fs=SR, output="sos")
+            x = signal.sosfilt(sos, x).astype(np.float32)
+            return np.clip(x * 1.45, -0.95, 0.95).astype(np.float32)
+        if fx == "demon":
+            x = AudioEngine._resample_pitch(arr, 0.68)
+            d = int(SR * 0.036)
+            out = np.tanh(x * 2.8).astype(np.float32)
+            if len(out) > d:
+                out[d:] = np.clip(out[d:] + 0.48 * out[:-d], -0.98, 0.98)
+            sos = signal.butter(2, 1500.0, btype="low", fs=SR, output="sos")
+            return signal.sosfilt(sos, out).astype(np.float32)
+        if fx == "xbox":
+            t = np.arange(len(arr), dtype=np.float32) / SR
+            sos = signal.butter(3, [320.0, 2400.0], btype="band", fs=SR, output="sos")
+            x = signal.sosfilt(sos, arr).astype(np.float32)
+            x = np.round(x * 10.0) / 10.0
+            return np.clip(np.tanh(x * 5.0), -0.98, 0.98).astype(np.float32)
+        if fx == "hall":
+            out = arr.copy()
+            for ms, g in ((37, 0.35), (67, 0.25), (103, 0.18)):
+                d = int(SR * ms / 1000.0)
+                if len(out) > d:
+                    out[d:] += g * arr[:-d]
+            return np.clip(out * 0.85, -0.95, 0.95).astype(np.float32)
+        if fx == "tremolo":
+            t = np.arange(len(arr), dtype=np.float32) / SR
+            lfo = 0.60 + 0.40 * np.sin(2.0 * np.pi * 16.0 * t)
+            return np.clip(arr * lfo * 1.2, -0.95, 0.95).astype(np.float32)
+        if fx == "whisper":
+            sos = signal.butter(2, 950.0, btype="high", fs=SR, output="sos")
+            x = signal.sosfilt(sos, arr).astype(np.float32)
+            return np.clip(x * 1.7, -0.95, 0.95).astype(np.float32)
+        if fx == "robot":
+            t = np.arange(len(arr), dtype=np.float32) / SR
+            ring = np.sin(2.0 * np.pi * 68.0 * t)
+            x = arr * (0.40 + 0.60 * ring)
+            x = np.round(x * 14.0) / 14.0
+            return np.clip(x * 1.45, -0.95, 0.95).astype(np.float32)
+        if fx == "drive":
+            return np.clip(np.tanh(arr * 3.0) * 0.9, -0.95, 0.95).astype(np.float32)
+        if fx == "bright":
+            x = AudioEngine._resample_pitch(arr, 1.38)
+            sos = signal.butter(2, 420.0, btype="high", fs=SR, output="sos")
+            x = signal.sosfilt(sos, x).astype(np.float32)
+            return np.clip(x * 1.3, -0.95, 0.95).astype(np.float32)
+        return arr
+
+    def _tts_play(self, text: str, voice: str = "normal") -> None:
+        if voice == "random":
+            pool = [k for k in TTS_VOICES if k != "normal"]
+            chosen = pool[int(self.rng.integers(0, len(pool)))]
+            ev, pitch, speed, amp, fx = TTS_VOICES[chosen]
+            label = chosen
+        elif voice == "chaos":
+            ev = _CHAOS_VARIANTS[int(self.rng.integers(0, len(_CHAOS_VARIANTS)))]
+            pitch = int(self.rng.integers(5, 98))
+            speed = int(self.rng.integers(110, 260))
+            amp = int(self.rng.integers(110, 201))
+            fxs = ("scream", "ai_ahh", "demon", "xbox", "hall", "tremolo", "robot", "drive")
+            fx = fxs[int(self.rng.integers(0, len(fxs)))]
+            label = "chaos"
+        else:
+            ev, pitch, speed, amp, fx = TTS_VOICES.get(voice, TTS_VOICES["normal"])
+            label = voice
+
         res = subprocess.run(
-            ["espeak-ng", "--stdout", text],
+            ["espeak-ng", "-v", ev, "-p", str(pitch), "-s", str(speed), "-a", str(amp), "--stdout", text],
             capture_output=True,
             check=False,
         )
@@ -847,7 +1171,8 @@ class AudioEngine:
         )
         if ff.returncode == 0 and ff.stdout:
             arr = np.frombuffer(ff.stdout, dtype=np.float32).copy()
-            self.play_array(arr, f"TTS: {text[:18]}")
+            arr = self._apply_tts_fx(arr, fx)
+            self.play_array(arr, f"TTS[{label}]: {text[:14]}")
             self.write_state()
 
 
@@ -881,7 +1206,6 @@ def main() -> int:
     engine.write_state()
 
     threading.Thread(target=engine.audio_loop, daemon=True).start()
-    threading.Thread(target=engine.monitor_loop, daemon=True).start()
     threading.Thread(target=engine.meter_loop, daemon=True).start()
     socket_loop(engine)
     return 0

@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+if [ -f /usr/share/wayland-sessions/hyprland.desktop ]; then
+    SESSION=hyprland
+else
+    SESSION=$(ls /usr/share/wayland-sessions/hyprland*.desktop 2>/dev/null | head -n1 | xargs -r basename -s .desktop)
+fi
+[ -z "$SESSION" ] && echo "Hyprland session not found in /usr/share/wayland-sessions" && exit 1
+
+CONF_CONTENT="[Autologin]
+User=$USER
+Session=$SESSION
+Relogin=true"
+
+printf '%s\n' "$CONF_CONTENT" | sudo tee /etc/sddm.conf.d/autologin.conf /etc/sddm.conf.d/zz-autologin.conf > /dev/null || exit 1
+
+if [ -n "$KDE_FULL_SESSION" ] && command -v qdbus6 >/dev/null 2>&1; then
+    qdbus6 org.kde.Shutdown /Shutdown logout
+elif [ -n "$KDE_FULL_SESSION" ] && command -v qdbus >/dev/null 2>&1; then
+    qdbus org.kde.Shutdown /Shutdown logout
+elif [ -n "$HYPRLAND_INSTANCE_SIGNATURE" ] && command -v hyprctl >/dev/null 2>&1; then
+    hyprctl dispatch exit
+elif [ -n "$XDG_SESSION_ID" ]; then
+    loginctl terminate-session "$XDG_SESSION_ID"
+else
+    loginctl terminate-user "$USER"
+fi

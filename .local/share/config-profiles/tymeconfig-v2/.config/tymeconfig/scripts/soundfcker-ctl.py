@@ -21,7 +21,7 @@ SOUNDS_DIR = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share"))
 def is_running() -> bool:
     if not SOCK_PATH.exists():
         return False
-    res = subprocess.run(["pgrep", "-f", "soundfcker-daemon.py"], capture_output=True, check=False)
+    res = subprocess.run(["pgrep", "-f", r"python3? .*soundfcker-daemon\.py$"], capture_output=True, check=False)
     return res.returncode == 0
 
 

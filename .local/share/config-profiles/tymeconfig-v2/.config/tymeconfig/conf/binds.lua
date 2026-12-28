@@ -65,6 +65,8 @@ hl.config({
 
 hl.bind(mainMod .. " + mouse_down", hl.dsp.focus({ workspace = "r+1" }))
 hl.bind(mainMod .. " + mouse_up", hl.dsp.focus({ workspace = "r-1" }))
+hl.bind(mainMod .. " + SHIFT + mouse_down", hl.dsp.window.move({ workspace = "r+1" }))
+hl.bind(mainMod .. " + SHIFT + mouse_up", hl.dsp.window.move({ workspace = "r-1" }))
 
 -- Lock screen
 hl.bind(mainMod .. " + L", hl.dsp.exec_cmd("hyprlock"))
@@ -84,3 +86,6 @@ hl.bind("SHIFT + Alt_R", hl.dsp.exec_cmd(home .. "/.config/tymeconfig/scripts/la
 
 -- Console mode (empty workspace + fullscreen kitty)
 hl.bind(mainMod .. " + Home", hl.dsp.exec_cmd("/usr/bin/kitty --class kitty-console"))
+
+-- Emergency stop pi & cua-driver
+hl.bind(mainMod .. " + S", hl.dsp.exec_cmd(home .. "/.pi/agent/bin/stop-pi"))
